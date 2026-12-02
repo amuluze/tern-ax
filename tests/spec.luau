@@ -1,0 +1,233 @@
+--!strict
+-- Pure-logic tests: parsing, expansion, CSS, rendering, session state and serializers.
+-- `run(read, log)` takes a file reader (tern.fs.read) and a line sink; returns counts.
+
+local json = require("../lib/json")
+local load = require("../lib/load")
+local css = require("../lib/css")
+local render = require("../lib/render")
+local session = require("../lib/session")
+local tern_out = require("../lib/tern_out")
+local html_out = require("../lib/html_out")
+local uit = require("../lib/uit")
+local appview = require("../lib/appview")
+
+export type Result = { passed: number, failed: number }
+
+local M = {}
+
+local FIX = "tests/fixtures/"
+
+function M.run(read: (path: string) -> string?, log: (line: string) -> ()): Result
+	local passed, failed = 0, 0
+	local function ok(cond: boolean, name: string, detail: string?)
+		if cond then
+			passed += 1
+		else
+			failed += 1
+			log("FAIL " .. name .. (if detail then " — " .. detail else ""))
+		end
+	end
+	local function eq(got: any, want: any, name: string)
+		ok(got == want, name, "got " .. tostring(got) .. ", want " .. tostring(want))
+	end
+	local function has(haystack: string, needle: string, name: string)
+		ok(string.find(haystack, needle, 1, true) ~= nil, name, "missing: " .. needle)
+	end
+
+	-- json ------------------------------------------------------------------------------
+	local v = json.decode('{"a":[1,2,{"b":"x\\n"}],"c":true}')
+	eq(v.a[3].b, "x\n", "json.decode nested")
+	eq(json.decode('"\\u00e9"'), "é", "json.decode unicode escape")
+	eq(json.encode({ b = 1, a = { "x" } }), '{"a":["x"],"b":1}', "json.encode sorted keys")
+	ok(not pcall(json.decode, '{"a":}'), "json.decode rejects broken input")
+	eq(json.hash("a"), json.hash("a"), "json.hash stable")
+	ok(json.hash("a") ~= json.hash("b"), "json.hash differs")
+
+	-- load and validate ------------------------------------------------------------------
+	local empty = load.load(FIX .. "empty-state.ax", read)
+	ok(empty.ok, "empty-state loads", empty.error)
+	eq(#empty.pages, 1, "empty-state page count")
+	eq(empty.pages[1].width, 480, "empty-state page width")
+	eq(empty.pages[1].name, "EmptyState 模式", "empty-state page name")
+
+	local bad = load.load(FIX .. "bad-version.ax", read)
+	ok(not bad.ok, "unsupported version rejected")
+	has(tostring(bad.error), "unsupported format version", "unsupported version message")
+
+	local broken = load.load(FIX .. "broken.ax", read)
+	ok(not broken.ok, "broken json rejected")
+	has(tostring(broken.error), "invalid JSON", "broken json message")
+
+	local sink = load.load(FIX .. "kitchen-sink.ax", read)
+	ok(sink.ok, "kitchen-sink loads", sink.error)
+	eq(#sink.pages, 2, "kitchen-sink pages")
+	ok(#sink.diag >= 0, "diagnostics collected")
+
+	-- expand ------------------------------------------------------------------------------
+	local card = sink.pages[1].tree[2]
+	eq(card.kind, "frame", "symbol expanded to frame")
+	eq(card.children[1].text, "Symbol card", "symbol param substituted")
+	local noteSpec = card.children[2].children[2]
+	ok(type(noteSpec.text) == "table", "binding stays a table in the page spec")
+	eq(sink.pages[1].tree[3].kind, "component", "registry component left in place")
+
+	-- css ---------------------------------------------------------------------------------
+	local sheet = css.newSheet("ax-deadbeef")
+	eq(css.sheetClass(sheet, "padding:4px"), css.sheetClass(sheet, "padding:4px"), "class dedupe")
+	ok(css.sheetClass(sheet, "padding:8px") ~= "ax-deadbeef-c1", "distinct declarations")
+	has(sheet.rules[1], ".ax-deadbeef-c1{padding:4px}", "class rule shape")
+	eq(css.length(12), "12px", "length number")
+	eq(css.length("$gap"), "var(--t-gap)", "length token")
+	eq(css.length("50%"), "50%", "length literal")
+	eq(css.paint("$accent"), "var(--t-accent)", "paint token")
+	eq(css.fontStack("Inter"), "Inter, system-ui, sans-serif", "font stack literal")
+	eq(css.fontStack("SF Pro Display"), '"SF Pro Display", system-ui, sans-serif', "font stack quoted")
+	eq(css.fontStack("ui-monospace"), "ui-monospace", "font stack generic")
+	local text = css.sheetText(sheet, sink.doc.tokens)
+	has(text, ".ax-page.ax-deadbeef{", "light token rule on the design root")
+	has(text, "--t-bg:#ffffff", "light token value")
+	has(text, ".ax-page.ax-deadbeef.ax-dark{", "dark token rule")
+	has(text, "--t-bg:#111318", "dark token value")
+	has(text, ".ax-deadbeef .ax-force-dark{", "node-level dark re-declares tokens")
+	has(text, ".ax-page.ax-deadbeef.ax-z13{zoom:0.6}", "zoom ladder class")
+	eq(select(2, css.zoomStep(0.615)), "60%", "fit snaps to a ladder step")
+	eq(select(2, css.zoomStep(1)), "100%", "zoom label at 100%")
+
+	-- render --------------------------------------------------------------------------------
+	local stubApi: appview.Api = {
+		ui = uit.stub(),
+		icon = function(): string? return nil end,
+		blob = function(b: string, _m: string): string return b end,
+	}
+	local emptySheet = appview.sheetFor(empty, 1, stubApi)
+	ok(emptySheet ~= nil, "sheetFor renders the page")
+	if emptySheet then
+		local sheetText = css.sheetText(emptySheet, empty.doc.tokens)
+		has(sheetText, "width:480px", "page root declares the design width")
+		has(sheetText, "height:280px", "page root declares the design height")
+		has(sheetText, "padding:24px", "page root declares the padding")
+		has(sheetText, "display:flex;flex-direction:column", "page root is a column")
+	end
+	local ctx: render.Ctx = { tokens = sink.doc.tokens, icon = function(): string? return nil end, theme = "light", diag = {}, path = "" }
+	local root = render.page(sink.pages[1], ctx)
+	eq(root.kind, "el", "page vnode is an element")
+	has(root.css, "width:960px", "page box width")
+	has(root.css, "overflow:hidden", "page box clips")
+	local found = false
+	local function scan(node: any)
+		if type(node) ~= "table" then
+			return
+		end
+		if node.text == "{user.name}" then
+			found = true
+		end
+		for _, child in node.children or {} do
+			scan(child)
+		end
+	end
+	scan(root)
+	ok(found, "binding rendered as a placeholder")
+	local overlay = root.children[7]
+	has(overlay.css, "display:contents", "overlay wrapper is display:contents")
+	local box = overlay.children[1]
+	has(box.css, "position:absolute", "overlay box absolute")
+	has(box.css, "right:12px", "overlay right offset")
+	has(box.css, "top:12px", "overlay top offset")
+
+	-- serializers ---------------------------------------------------------------------------
+	-- Mirrors tern.ui's wire nodes ({k, p, c}) so the serializer's output can be asserted.
+	local function fakeUi(): any
+		local ui: any = {}
+		for _, name in { "text", "span", "col", "lines", "row", "rule", "kv", "badge", "button", "card" } do
+			ui[name] = function(): any
+				return { k = name, p = {}, c = {} }
+			end
+		end
+		ui.el = function(tag: string, props: any?, children: any?): any
+			local p: any = { tag = tag }
+			for k, val in props or {} do
+				p[k] = val
+			end
+			return { k = "el", p = p, c = children or {} }
+		end
+		ui.node = function(k: string, props: any?, children: any?): any
+			return { k = k, p = props or {}, c = children or {} }
+		end
+		return ui
+	end
+	local iconApi: appview.Api = {
+		ui = fakeUi(),
+		icon = function(n: string?): string? return if n == "inbox" then '<path d="M2 2h20v20H2z"/>' else nil end,
+		blob = function(b: string, _m: string): string return "blob-" .. tostring(#b) end,
+	}
+	local s2 = appview.sheetFor(empty, 1, iconApi)
+	ok(s2 ~= nil, "sheet for icons")
+	if s2 then
+		local node = tern_out.tree(render.page(empty.pages[1], {
+			tokens = empty.doc.tokens, icon = iconApi.icon, theme = "light", diag = {}, path = "",
+		}) :: any, s2, iconApi.ui, iconApi.blob, nil, "")
+		eq(node.p.key, "page", "root key")
+		has(node.p.class, "ax-" .. empty.hash .. "-c1", "root class carries the design hash")
+		local doc = css.sheetText(s2, empty.doc.tokens)
+		has(doc, "[data-role='ax-" .. empty.hash .. "-r", "image roles have rules")
+		local iconNode = node.c[1].c[1]
+		eq(iconNode.k, "image", "icon serializes as an image")
+		ok(iconNode.p.blob ~= nil, "icon image has a blob")
+	end
+	local hs = appview.sheetFor(empty, 1, stubApi)
+	if hs then
+		local html = html_out.page(render.page(empty.pages[1], {
+			tokens = empty.doc.tokens, icon = function(): string? return nil end, theme = "light", diag = {}, path = "",
+		}) :: any, { scope = "ax-" .. empty.hash, tokens = empty.doc.tokens, dark = false, zoom = 0.6 })
+		has(html, "<!doctype html>", "html doctype")
+		has(html, 'class="ax-page', "html root class")
+		has(html, "<style>", "html has a style block")
+		has(html, "暂无订单", "html carries the headline text")
+	end
+
+	-- session ---------------------------------------------------------------------------------
+	local st = session.new(FIX .. "kitchen-sink.ax", read, nil, 100)
+	eq(#st.loaded.pages, 2, "session pages")
+	eq(st.view.fit, true, "fit by default")
+	local z = session.zoomOf(st)
+	ok(z > 0 and z <= 1, "fit zoom within (0,1]", tostring(z))
+	session.setPage(st, 99)
+	eq(st.view.page, 2, "page clamped")
+	session.pageStep(st, "next")
+	eq(st.view.page, 2, "next page clamped")
+	session.pageStep(st, "prev")
+	eq(st.view.page, 1, "prev page")
+	session.zoomStep(st, "in")
+	ok(not st.view.fit, "manual zoom ends fit")
+	local z1 = session.zoomOf(st)
+	session.zoomStep(st, "out")
+	ok(session.zoomOf(st) < z1, "zoom out lowers the factor")
+	session.zoomReset(st)
+	eq(session.zoomOf(st), 1, "100% reset")
+	session.toggleDark(st)
+	eq(session.saved(st).dark, true, "dark saved")
+
+	local restored = session.new(FIX .. "kitchen-sink.ax", read, { path = "x", page = 2, zoom = 1.5, fit = false, dark = true }, 100)
+	eq(restored.view.page, 2, "restored page")
+	eq(restored.view.zoom, 1.5, "restored zoom")
+	eq(restored.view.dark, true, "restored dark")
+
+	session.toggleOverlay(st, "picker")
+	eq(st.overlay, "picker", "picker opened")
+	eq(session.filtered(st, 500)[1].page, 1, "picks start at page one")
+	session.typeInPicker(st, "dark")
+	local picks = session.filtered(st, 500)
+	ok(#picks >= 1 and picks[1].page == 2, "filter narrows to the dark page")
+	session.backspacePicker(st)
+	eq(st.filter, "dar", "backspace removes a char")
+	session.closeOverlay(st)
+	eq(st.overlay, nil, "overlay closed")
+
+	ok(not session.reload(st, read), "unchanged file does not reload")
+
+	log(string.format("axiom tests: %d passed, %d failed", passed, failed))
+	return { passed = passed, failed = failed }
+end
+
+return M

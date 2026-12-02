@@ -1,0 +1,81 @@
+/* Preview chrome. Every rule is scoped to this plugin's block kind or its own classes. */
+
+.sf-main[data-surface='plugin.ax.view'] {
+	padding: 0 !important;
+	gap: 0 !important;
+}
+
+.sf-main[data-surface='plugin.ax.view'],
+.sf-dock[data-surface='plugin.ax.view'] {
+	overflow: hidden;
+}
+
+.ax-page {
+	flex: 0 0 auto;
+	align-self: center;
+}
+
+.ax-bar {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 5px 10px;
+	min-height: 32px;
+	border-top: 1px solid var(--l2);
+	white-space: nowrap;
+	overflow: hidden;
+}
+
+/* A narrow pane clips the bar's tail instead of stacking every label vertically. */
+.ax-bar > .sf {
+	flex-shrink: 0;
+	white-space: nowrap;
+}
+
+.ax-row {
+	padding: 3px 10px;
+	border-radius: 5px;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.ax-row.on {
+	background: rgb(from var(--accent) r g b / 16%);
+	box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.ax-x {
+	position: absolute;
+	right: 10px;
+	top: 10px;
+	padding: 2px 6px;
+	border-radius: 5px;
+	color: var(--sf-c-muted);
+}
+
+.ax-x:hover {
+	color: var(--t1);
+	background: var(--l1);
+}
+
+.ax-diag {
+	padding: 2px 10px;
+	font-family: var(--mono);
+	font-size: 12px;
+	white-space: pre-wrap;
+	overflow-wrap: break-word;
+}
+
+.ax-diag.error {
+	color: var(--bad);
+}
+
+.ax-diag.warning {
+	color: var(--warn);
+}
+
+.ax-diag.info,
+.ax-diag.note {
+	color: var(--sf-c-muted);
+}

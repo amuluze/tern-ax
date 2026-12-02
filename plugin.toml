@@ -1,0 +1,16 @@
+schema = 1
+id = "ax"
+name = "AX Design"
+version = "0.1.0"
+description = "加载并渲染 Axiom 的 .ax 设计稿：原生预览、亮暗切换、诊断，并可导出到 Tern 画布。"
+icon = "palette"
+host = "host.luau"
+window = "window.luau"
+styles = ["styles/base.css"]
+
+[[blocks]]
+id = "preview"
+title = "AX Preview"
+icon = "palette"
+files = ["*.ax"]
+palette = true

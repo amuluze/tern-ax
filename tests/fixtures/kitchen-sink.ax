@@ -1,0 +1,249 @@
+{
+  "ax": "1.6",
+  "name": "Kitchen sink",
+  "tokens": {
+    "bg": {
+      "$type": "color",
+      "$value": {
+        "light": "#ffffff",
+        "dark": "#111318"
+      }
+    },
+    "fg": {
+      "$type": "color",
+      "$value": {
+        "light": "#1f1e1c",
+        "dark": "#f2f3f5"
+      }
+    },
+    "muted": {
+      "$type": "color",
+      "$value": {
+        "light": "#6b6862",
+        "dark": "#9aa0a6"
+      }
+    },
+    "accent": {
+      "$type": "color",
+      "$value": "#0d9488"
+    },
+    "font-ui": {
+      "$type": "fontFamily",
+      "$value": "Inter"
+    },
+    "radius": {
+      "$type": "dimension",
+      "$value": "10px"
+    }
+  },
+  "symbols": {
+    "Card": {
+      "props": {
+        "title": "string"
+      },
+      "body": [
+        {
+          "id": "card",
+          "kind": "frame",
+          "layout": "vertical",
+          "gap": 8,
+          "padding": 16,
+          "width": "fill_container",
+          "cornerRadius": "$radius",
+          "fill": "$bg",
+          "children": [
+            {
+              "id": "card-title",
+              "kind": "text",
+              "text": {
+                "$param": "title"
+              },
+              "fontSize": 15,
+              "fontWeight": 600,
+              "fill": "$fg"
+            },
+            {
+              "id": "card-body",
+              "kind": "frame",
+              "layout": "horizontal",
+              "gap": 8,
+              "width": "fill_container",
+              "children": [
+                {
+                  "id": "card-icon",
+                  "kind": "icon",
+                  "name": "Sparkles",
+                  "size": 16,
+                  "fill": "$accent"
+                },
+                {
+                  "id": "card-note",
+                  "kind": "text",
+                  "text": {
+                    "$bind": "user.name"
+                  },
+                  "fontSize": 13,
+                  "fill": "$muted"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "components": {
+    "RegistryBadge": {}
+  },
+  "pages": [
+    {
+      "id": "one",
+      "name": "Overview",
+      "group": "Main",
+      "width": 960,
+      "height": 540,
+      "layout": "vertical",
+      "gap": 16,
+      "padding": 24,
+      "background": "$bg",
+      "tree": [
+        {
+          "id": "hero",
+          "kind": "frame",
+          "layout": "vertical",
+          "gap": 6,
+          "width": "fill_container",
+          "children": [
+            {
+              "id": "hero-title",
+              "kind": "text",
+              "text": "Kitchen sink",
+              "fontSize": 28,
+              "fontWeight": 700,
+              "fill": "$fg"
+            },
+            {
+              "id": "hero-sub",
+              "kind": "text",
+              "text": "Every node kind",
+              "fontSize": 14,
+              "fill": "$muted"
+            }
+          ]
+        },
+        {
+          "id": "card1",
+          "kind": "component",
+          "name": "Card",
+          "props": {
+            "title": "Symbol card"
+          }
+        },
+        {
+          "id": "placeholder",
+          "kind": "component",
+          "name": "RegistryBadge"
+        },
+        {
+          "id": "tag",
+          "kind": "part",
+          "part": "statusTag",
+          "variant": "running",
+          "label": "Building"
+        },
+        {
+          "id": "art",
+          "kind": "path",
+          "geometry": "M0 0L24 12L0 24Z",
+          "viewBox": [
+            0,
+            0,
+            24,
+            24
+          ],
+          "fill": "$accent",
+          "width": 24,
+          "height": 24
+        },
+        {
+          "id": "shot",
+          "kind": "image",
+          "asset": "assets/shot.png",
+          "mode": "fit",
+          "width": 120,
+          "height": 80,
+          "cornerRadius": 6
+        },
+        {
+          "id": "panel",
+          "kind": "overlay",
+          "anchor": "top-right",
+          "offset": [
+            -12,
+            12
+          ],
+          "children": [
+            {
+              "id": "panel-frame",
+              "kind": "frame",
+              "layout": "vertical",
+              "gap": 4,
+              "padding": 12,
+              "width": 240,
+              "fill": "$bg",
+              "stroke": "$muted",
+              "strokeWidth": 1,
+              "cornerRadius": "$radius",
+              "shadow": {
+                "color": "#00000033",
+                "offsetX": 0,
+                "offsetY": 8,
+                "blur": 24
+              },
+              "children": [
+                {
+                  "id": "panel-text",
+                  "kind": "text",
+                  "text": "Overlay",
+                  "fontSize": 13,
+                  "fill": "$fg",
+                  "theme": "dark"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "two",
+      "name": "Second page",
+      "group": "Main",
+      "width": 960,
+      "height": 540,
+      "layout": "vertical",
+      "background": "$bg",
+      "tree": [
+        {
+          "id": "dark-frame",
+          "kind": "frame",
+          "layout": "vertical",
+          "gap": 8,
+          "padding": 16,
+          "width": "fill_container",
+          "theme": "dark",
+          "fill": "$bg",
+          "children": [
+            {
+              "id": "dark-text",
+              "kind": "text",
+              "text": "Dark subtree",
+              "fontSize": 16,
+              "fill": "$fg"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

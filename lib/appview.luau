@@ -1,0 +1,264 @@
+--!strict
+-- The preview's view: one design page as a Tern node tree, a bar under it, and the
+-- picker/help/diagnostics overlays. The same build registers the CSS classes the window
+-- half installs, so both halves enumerate the sheet identically.
+
+local css = require("./css")
+local render = require("./render")
+local session = require("./session")
+local tern_out = require("./tern_out")
+local uit = require("./uit")
+
+export type AssetFn = (path: string) -> { string }?
+
+export type Api = {
+	ui: uit.UI,
+	icon: (name: string?) -> string?,
+	blob: (bytes: string, mime: string) -> string,
+	asset: AssetFn?,
+}
+
+export type View = { main: any, dock: any, layer: any? }
+
+local M = {}
+
+local function textNode(ui: uit.UI, t: string, style: string?)
+	return ui.text({ if style then ui.span(t, style) else t })
+end
+
+local function button(ui: uit.UI, icon: string, action: string, title: string, on: boolean?)
+	return ui.button(nil, { icon = icon, title = title, size = "sm", on = on, actions = { click = action } })
+end
+
+-- Renders `page` with a fresh sheet: the class ids and rules for that page.
+function M.sheetFor(loaded: session.Loaded, pageIndex: number, api: Api): (css.Sheet?, any?)
+	local page = loaded.pages[pageIndex]
+	if not page then
+		return nil
+	end
+	local sheet = css.newSheet("ax-" .. loaded.hash)
+	local ctx: render.Ctx = {
+		tokens = loaded.doc and loaded.doc.tokens,
+		icon = api.icon,
+		theme = "light",
+		diag = {},
+		path = "/pages/" .. tostring(pageIndex),
+	}
+	local root = render.page(page, ctx)
+	tern_out.tree(root, sheet, api.ui, api.blob, api.asset, "")
+	return sheet, root
+end
+
+-- The design's sheet alone: same class ids, no nodes and no blobs (the window half calls it).
+function M.sheetOnly(loaded: session.Loaded, pageIndex: number): css.Sheet?
+	local page = loaded.pages[pageIndex]
+	if not page then
+		return nil
+	end
+	local sheet = css.newSheet("ax-" .. loaded.hash)
+	local ctx: render.Ctx = {
+		tokens = loaded.doc and loaded.doc.tokens,
+		icon = function(): string?
+			return nil
+		end,
+		theme = "light",
+		diag = {},
+		path = "/pages/" .. tostring(pageIndex),
+	}
+	local root = render.page(page, ctx)
+	tern_out.tree(root, sheet, uit.stub(), function(bytes: string, _: string): string
+		return bytes
+	end, nil, "")
+	return sheet
+end
+
+local function pageView(state: session.State, api: Api): any
+	local page = session.page(state)
+	local sheet, root = M.sheetFor(state.loaded, state.view.page, api)
+	if not page or not sheet or not root then
+		return nil
+	end
+	local ctx: render.Ctx = {
+		tokens = state.loaded.doc and state.loaded.doc.tokens,
+		icon = api.icon,
+		theme = if state.view.dark then "dark" else "light",
+		diag = {},
+		path = "/pages/" .. tostring(state.view.page),
+	}
+	local pageNode = render.page(page, ctx)
+	local node = tern_out.tree(pageNode, sheet, api.ui, api.blob, api.asset, state.base)
+	local step = select(1, css.zoomStep(session.zoomOf(state)))
+	local classes: { string } = { "ax-page", sheet.scope, "ax-z" .. tostring(step) }
+	if state.view.dark then
+		table.insert(classes, "ax-dark")
+	end
+	local own = node.p.class
+	node.p.class = table.concat(classes, " ") .. (if own then " " .. own else "")
+	node.p.key = "page"
+	return node
+end
+
+local function emptyMain(ui: uit.UI, state: session.State): any
+	local used = state.loaded.doc and state.loaded.doc.name
+	local lines: { any } = {
+		textNode(ui, if used then tostring(used) else "No design loaded", "strong"),
+		textNode(ui, "Open a .ax file with “Open with › Ax Preview”, or run the palette command “Axiom: Open design…”.", "muted"),
+		ui.rule("keys"),
+		ui.kv({
+			{ { ui.span("d", "key") }, { "light / dark" } },
+			{ { ui.span("[ ]", "key") }, { "previous / next page" } },
+			{ { ui.span("+ − 0 1", "key") }, { "zoom in, out, fit, 100%" } },
+			{ { ui.span("p", "key") }, { "pick a node" } },
+			{ { ui.span("g", "key") }, { "diagnostics" } },
+			{ { ui.span("?", "key") }, { "help" } },
+		}),
+	}
+	if state.path ~= "" and state.loaded.error then
+		table.insert(lines, 1, textNode(ui, "Cannot show " .. session.basename(state.path) .. ": " .. tostring(state.loaded.error), "error"))
+	end
+	return ui.node("col", { key = "main", gap = "md" }, lines)
+end
+
+local function pickerLayer(state: session.State, api: Api): any
+	local ui = api.ui
+	local picks = session.filtered(state, 300)
+	local rows: { any } = {}
+	for i, pick in picks do
+		table.insert(rows, ui.el("div", {
+			key = "r" .. tostring(i),
+			class = "ax-row" .. (if i == state.cursor then " on" else ""),
+			text = string.format("%s · p%d · %s", pick.id, pick.page, pick.label),
+			title = pick.kind,
+			actions = { click = "ax-pick=" .. tostring(i - 1) },
+		}))
+	end
+	if #rows == 0 then
+		table.insert(rows, ui.el("div", { key = "none", class = "ax-row", text = "No node matches." }))
+	end
+	local title = if state.filter == "" then "Select a node — type to filter" else "Filter: " .. state.filter
+	return ui.node("overlay", {
+		key = "picker",
+		head = "Select a node",
+		icon = "selection",
+		size = "lg",
+		modal = true,
+		["end"] = "layer.picker.close",
+		foot = "layer.picker.foot",
+	}, {
+		ui.el("div", { key = "close", class = "ax-x", text = "✕", title = "Close", actions = { click = "ax-close" } }),
+		textNode(ui, title, "muted"),
+		ui.node("col", { key = "list", gap = "none" }, rows),
+		ui.node("row", { key = "foot", gap = "sm" }, {
+			textNode(ui, string.format("%d nodes", #picks), "dim"),
+			button(ui, "check", "ax-pick=" .. tostring(state.cursor - 1), "Select"),
+		}),
+	})
+end
+
+local function diagsLayer(state: session.State, api: Api): any
+	local ui = api.ui
+	local rows: { any } = {}
+	local shown = 0
+	for _, d in state.loaded.diag do
+		if shown < 200 then
+			shown += 1
+			table.insert(rows, ui.el("div", {
+				key = "d" .. tostring(shown),
+				class = "ax-diag " .. d.level,
+				text = (if d.level == "error" then "✕ " elseif d.level == "warning" then "! " else "· ") .. d.path .. "  " .. d.message,
+			}))
+		end
+	end
+	if #rows == 0 then
+		table.insert(rows, ui.el("div", { key = "none", class = "ax-row", text = "No issues." }))
+	end
+	return ui.node("overlay", {
+		key = "diags",
+		head = "Diagnostics",
+		icon = "warn",
+		size = "lg",
+		modal = true,
+		["end"] = "layer.diags.close",
+	}, {
+		ui.el("div", { key = "close", class = "ax-x", text = "✕", title = "Close", actions = { click = "ax-close" } }),
+		ui.node("col", { key = "list", gap = "none" }, rows),
+	})
+end
+
+local function helpLayer(api: Api): any
+	local ui = api.ui
+	return ui.node("overlay", {
+		key = "help",
+		head = "Axiom preview keys",
+		icon = "help",
+		size = "md",
+		modal = true,
+		["end"] = "layer.help.close",
+	}, {
+		ui.el("div", { key = "close", class = "ax-x", text = "✕", title = "Close", actions = { click = "ax-close" } }),
+		ui.kv({
+			{ { ui.span("d", "key") }, { "light / dark" } },
+			{ { ui.span("[ ]", "key") }, { "previous / next page" } },
+			{ { ui.span("+ −", "key") }, { "zoom in / out" } },
+			{ { ui.span("0", "key") }, { "fit to width" } },
+			{ { ui.span("1", "key") }, { "100%" } },
+			{ { ui.span("p", "key") }, { "pick a node" } },
+			{ { ui.span("g", "key") }, { "diagnostics" } },
+			{ { ui.span("r", "key") }, { "reload the file" } },
+			{ { ui.span("esc", "key") }, { "close a dialog" } },
+		}),
+	})
+end
+
+local function dockBar(state: session.State, api: Api): any
+	local ui = api.ui
+	local page = session.page(state)
+	local total = #state.loaded.pages
+	local _, zoomLabel = css.zoomStep(session.zoomOf(state))
+	local items: { any } = {
+		button(ui, "chev", "ax-page=prev", "Previous page"),
+		textNode(ui, string.format("%d/%d", state.view.page, math.max(1, total)), "muted"),
+		textNode(ui, if page then page.name else "—"),
+		button(ui, "chev-r", "ax-page=next", "Next page"),
+		button(ui, "zoom-out", "ax-zoom=out", "Zoom out"),
+		button(ui, "fit", "ax-zoom=fit", "Fit to width", state.view.fit),
+		button(ui, "zoom-in", "ax-zoom=in", "Zoom in"),
+		textNode(ui, zoomLabel, "muted"),
+		button(ui, "sun", "ax-theme", if state.view.dark then "Switch to the light theme" else "Switch to the dark theme", state.view.dark),
+		button(ui, "selection", "ax-picker", "Pick a node"),
+	}
+	local issues = #state.loaded.diag
+	if issues > 0 then
+		table.insert(items, button(ui, "warn", "ax-diags", string.format("%d issue%s", issues, if issues == 1 then "" else "s")))
+	end
+	table.insert(items, button(ui, "help", "ax-help", "Keys"))
+	table.insert(items, textNode(ui, "  " .. session.basename(state.path), "dim"))
+	return ui.el("div", { key = "bar", class = "ax-bar" }, items)
+end
+
+-- The whole block view for `state`; the dock bottom line names the design and its state.
+function M.build(state: session.State, api: Api): View
+	local ui = api.ui
+	local ok = state.loaded.ok
+	local main = if ok then pageView(state, api) else nil
+	if not main then
+		main = emptyMain(ui, state)
+	else
+		main = ui.node("col", { key = "main", gap = "none" }, { main })
+	end
+	local dock = ui.node("col", { key = "bar", gap = "none" }, {
+		dockBar(state, api),
+		textNode(ui, string.format("%s · %s", session.basename(state.path), if ok then "live file watch on" else "no document"), "dim"),
+	})
+	local view: View = { main = main, dock = dock }
+	if state.overlay == "picker" then
+		view.layer = ui.node("col", { key = "layer", gap = "none" }, { pickerLayer(state, api) })
+	elseif state.overlay == "diags" then
+		view.layer = ui.node("col", { key = "layer", gap = "none" }, { diagsLayer(state, api) })
+	elseif state.overlay == "help" then
+		view.layer = ui.node("col", { key = "layer", gap = "none" }, { helpLayer(api) })
+	end
+	return view
+end
+
+return M
