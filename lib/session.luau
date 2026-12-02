@@ -118,12 +118,17 @@ end
 
 -- Re-reads the file; true when the document changed (and pages were replaced).
 function M.reload(state: State, readFile: load.ReadFile): boolean
-	local loaded = load.load(state.path, readFile)
-	if loaded.hash == state.loaded.hash then
+	-- Compare the content hash before parsing: a 2 MiB design costs a native hash per poll,
+	-- not a decode, and stays inside a timer's budget.
+	local ok, text = pcall(readFile, state.path)
+	if not ok or type(text) ~= "string" then
 		return false
 	end
-	state.loaded = loaded
-	state.view.page = math.min(state.view.page, math.max(1, #loaded.pages))
+	if load.hash(text) == state.loaded.hash then
+		return false
+	end
+	state.loaded = load.text(text, state.path)
+	state.view.page = math.min(state.view.page, math.max(1, #state.loaded.pages))
 	return true
 end
 

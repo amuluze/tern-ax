@@ -37,7 +37,7 @@ Open a preview:
 | `d` | light / dark |
 | `[` `]` | previous / next page |
 | `+` `-` | zoom in / out (1.25× steps) |
-| `0` | fit the page to the pane's width |
+| `0` | fit the page to the pane's width (also after a resize the window did not report) |
 | `1` | 100% |
 | `p` | node picker (type to filter, ↑↓, ↵) |
 | `g` | diagnostics |
@@ -50,10 +50,13 @@ Palette commands (group **Axiom**):
 | Command | Does |
 | --- | --- |
 | Open design… | Asks for a `.ax` path and opens a preview beside the focused pane |
-| Export the focused preview page as HTML | Writes `<design>.<page>.html` (self-contained, assets inlined as `data:` URIs) and opens it in a browser block |
-| Rebuild preview stylesheets | Drops the sheet cache and reinstalls |
+| Rebuild preview stylesheets | Re-reads every open page's sheet and reinstalls |
 | Run module tests | Runs the pure-logic suite in this window and toasts the result |
-| Copy the preview stylesheet to tern.kv (debugging) | Stores the installed CSS under `ax.debug.sheet` |
+| Copy the installed stylesheet to tern.kv (debugging) | Stores the CSS the window installed under `ax.debug.sheet` |
+
+The dock's **download** button exports the page you see as a self-contained HTML file
+(`<design>.<page>.html`, assets inlined as `data:` URIs) beside the design and opens it in a
+browser block.
 
 The block saves its path, page, zoom and theme, so a reload or a session restart reopens the same view. A block watches its file and re-renders when the bytes change.
 
@@ -78,8 +81,19 @@ tests/spec.luau    the test suite (run from the palette command)
 
 Two details worth knowing:
 
-- **The CSS lives in the window half.** Tern's plugin stylesheets are window-global (`tern.css(name, source)` in a window entry, plus the manifest `styles`), so the block cannot install one. Both halves rebuild the *same* sheet from the same file — the window as a pure function of `(design, page)` — and every class name carries a hash of the file (`ax-<hash>-cN`), so two open designs never collide and no selector needs a nesting prefix.
-- **Zoom is a ladder, not a free number.** To keep the sheet independent of the pane's width, the page root gets one class per step (`ax-z1` … `ax-z24`, 5 %–400 %). "Fit" picks the largest step that fits `cols × 8 px`; after resizing a pane, press `0` to refit.
+- **The stylesheet is built by the block and installed by the window.** Tern's plugin
+  stylesheets are window-global (`tern.css(name, source)` in a window entry, plus the manifest
+  `styles`), so the block cannot install one — and the window's timers have a 50 ms budget, too
+  tight for a 2 MiB design. The block renders each page's sheet, writes it to
+  `<plugin data>/sheets/<scope>.css`, and the window only reads files and calls `tern.css`.
+  Scope names carry the file's hash (`ax-<sha256>-p<page>`), so two open designs never collide
+  and no selector needs a nesting prefix.
+- **Fit is measured, not estimated.** A page's width is `columns × Tern's cell width`
+  (`--ax-s: calc(<cols> * var(--sf-cw))`), and every design px in the sheet is
+  `calc(<n> * var(--ax-u))` with `--ax-u = --ax-s / pageWidth`. The whole page therefore scales
+  from Tern's own cell metric, exactly, and follows a pane resize without a re-measure. Manual
+  zoom is a step ladder (`ax-zm1` … `ax-zm24`, 5 %–400 %) whose 100 % is one design px per CSS
+  px.
 
 ## Limits
 
@@ -88,7 +102,9 @@ Two details worth knowing:
 - Registered components (`components` declared without a `symbols` body) are dashed placeholders with their name and prop keys — the plugin cannot know an app's React components.
 - Tern gives plugins no page rasterizer, so **Export** is HTML, not PNG; host it or open it in a browser block.
 - `tern.css` sheets do not reach Tern's web tab; there the block shows unstyled frames (the manifest `styles` sheet still applies). The desktop app is the target.
-- Fit is an approximation of the pane's CSS width from its column count; a few pixels of margin can remain or be clipped.
+- The page is a whole number of cells wide, as Tern's grid is: below one cell (a few px) of
+  the pane can stay empty at the right. Tern reports a resize only to a focused window; after
+  resizing an unfocused window, press `0` (or focus the window) to refit.
 
 ## Development
 

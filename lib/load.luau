@@ -24,6 +24,24 @@ local MAX_BYTES = 8 * 1024 * 1024
 
 local M = {}
 
+local crypto: ((string) -> string)? = nil
+
+-- The host installs Tern's native SHA-256 (a 2 MiB design hashes in microseconds); the
+-- pure FNV mix is the fallback for tests, where no VM is present.
+function M.setHash(fn: (string) -> string)
+	crypto = fn
+end
+
+function M.hash(text: string): string
+	if crypto then
+		local ok, h = pcall(crypto, text)
+		if ok and type(h) == "string" and h ~= "" then
+			return h
+		end
+	end
+	return json.hash(text)
+end
+
 function M.fromDoc(doc: any, path: string, hash: string): Loaded
 	local out: Loaded = { path = path, ok = false, doc = nil, pages = {}, diag = {}, version = nil, hash = hash }
 	local rep = validate.validate(doc)
@@ -58,7 +76,7 @@ function M.text(text: string, path: string): Loaded
 			version = nil, error = "invalid JSON: " .. tostring(doc), hash = "",
 		}
 	end
-	return M.fromDoc(doc, path, json.hash(text))
+	return M.fromDoc(doc, path, M.hash(text))
 end
 
 function M.load(path: string, readFile: ReadFile): Loaded

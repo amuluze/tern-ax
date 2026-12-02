@@ -1,64 +1,30 @@
 --!strict
--- The window half: installs the previews' CSS (plugin sheets are window-global), routes
--- .ax files into the block, and offers a palette command that asks for a design path.
+-- The window half: installs the previews' stylesheets (plugin sheets are window-global),
+-- routes .ax files into the block, and offers the palette commands.
 
-local appview = require("./lib/appview")
-local css = require("./lib/css")
-local html_out = require("./lib/html_out")
-local render = require("./lib/render")
-local icons = require("./lib/icons")
-local json = require("./lib/json")
-local load = require("./lib/load")
-local session = require("./lib/session")
-
-local MAX_BYTES = 8 * 1024 * 1024
 local POLL_MS = 1200
+local MAX_SHEET = 4 * 1024 * 1024
 
-local function readFile(path: string): string?
-	local ok, text = pcall(tern.fs.read, path, MAX_BYTES)
-	return if ok and type(text) == "string" then text else nil
-end
-
-icons.load(readFile)
-
--- path#page -> { hash, text }: the sheet is a pure function of the file and the page.
-local cache: { [string]: { hash: string, text: string } } = {}
 local installed: string? = nil
 
-local function sheetFor(path: string, page: number): string
-	local key = path .. "#" .. tostring(page)
-	local text = readFile(path)
-	if not text then
-		return ""
+local function readSheet(rel: string): string
+	local ok, text = pcall(tern.fs.read, tern.plugin.data .. "/" .. rel, MAX_SHEET)
+	if ok and type(text) == "string" then
+		return text
 	end
-	local hash = json.hash(text)
-	local hit = cache[key]
-	if hit and hit.hash == hash then
-		return hit.text
-	end
-	local loaded = load.load(path, readFile)
-	local out = ""
-	if loaded.ok then
-		local spec = loaded.pages[page]
-		local sheet = appview.sheetOnly(loaded, page)
-		if sheet and spec then
-			out = css.sheetText(sheet, loaded.doc and loaded.doc.tokens, { pageW = spec.width })
-		end
-	end
-	cache[key] = { hash = hash, text = out }
-	return out
+	return ""
 end
 
--- Installs the union of every open preview's sheet; cheap when nothing changed.
+-- Installs the union of the sheets the open previews wrote; the block owns the CSS, so the
+-- window only reads files and stays far inside its timer budget.
 local function install(cx: any)
 	local open = tern.kv.get("ax.open")
 	local parts: { string } = {}
 	if type(open) == "table" then
 		for pane, info in open do
 			local id = tonumber(pane) or pane
-			if type(info) == "table" and type(info.path) == "string" and info.path ~= "" and cx.session:pane(id) ~= nil then
-				local page = math.max(1, tonumber(info.page) or 1)
-				local text = sheetFor(info.path, page)
+			if type(info) == "table" and type(info.sheet) == "string" and cx.session:pane(id) ~= nil then
+				local text = readSheet(info.sheet :: string)
 				if text ~= "" then
 					parts[#parts + 1] = text
 				end
@@ -69,7 +35,7 @@ local function install(cx: any)
 	if text ~= installed then
 		installed = text
 		tern.css("view", text)
-		tern.log.debug("axiom: stylesheet installed:", #parts, "design(s),", #text, "bytes")
+		tern.log.debug("axiom: stylesheet installed:", #parts, "page(s),", #text, "bytes")
 	end
 end
 
@@ -112,6 +78,7 @@ tern.timer(80, function(fresh: any)
 		tern.log.warn("axiom: first install failed: " .. tostring(err))
 	end
 end)
+
 tern.on("pane_created", function(_, cx)
 	install(cx)
 end)
@@ -151,72 +118,6 @@ tern.command({
 	end,
 })
 
--- Writes the focused preview's page as a self-contained HTML file (assets inlined) and
--- opens it in a browser block. Tern exposes no page rasterizer, so PNG export is out.
-tern.command({
-	id = "export",
-	title = "Axiom: Export the focused preview page as HTML",
-	group = "Axiom",
-	icon = "download",
-	run = function(cx)
-		local pane = cx.session:focused()
-		local open = tern.kv.get("ax.open")
-		local info = type(open) == "table" and open[tostring(pane)] or nil
-		if type(info) ~= "table" or type(info.path) ~= "string" or info.path == "" then
-			cx:toast("error", "Axiom: focus a preview block first")
-			return
-		end
-		local loaded = load.load(info.path, readFile)
-		if not loaded.ok then
-			cx:toast("error", "Axiom: " .. tostring(loaded.error))
-			return
-		end
-		local pageIndex = math.max(1, tonumber(info.page) or 1)
-		local page = loaded.pages[pageIndex]
-		if not page then
-			cx:toast("error", "Axiom: the design has no page " .. tostring(pageIndex))
-			return
-		end
-		local base = session.dirname(info.path)
-		local function assetUrl(rel: string): string?
-			local path = if string.sub(rel, 1, 1) == "/" then rel else base .. "/" .. rel
-			local bytes = readFile(path)
-			if not bytes then
-				return nil
-			end
-			local ext = string.lower(string.match(path, "%.([%w]+)$") or "")
-			local mime = ({ png = "image/png", jpg = "image/jpeg", jpeg = "image/jpeg", gif = "image/gif", webp = "image/webp", svg = "image/svg+xml" })[ext] or "application/octet-stream"
-			return "data:" .. mime .. ";base64," .. tern.base64.encode(bytes)
-		end
-		local root = render.page(page, {
-			tokens = loaded.doc and loaded.doc.tokens,
-			icon = function(name: string?): string?
-				return icons.inner(name)
-			end,
-			theme = if info.dark then "dark" else "light",
-			diag = {},
-			path = "/pages/" .. tostring(pageIndex),
-		})
-		local html = html_out.page(root, {
-			scope = appview.scopeOf(loaded, pageIndex),
-			pageW = page.width,
-			tokens = loaded.doc and loaded.doc.tokens,
-			dark = info.dark == true,
-			zoom = 1,
-			assetUrl = assetUrl,
-		})
-		local outPath = string.gsub(info.path, "%.ax$", "") .. "." .. tostring(page.id) .. ".html"
-		local wrote, err = pcall(tern.fs.write, outPath, html)
-		if not wrote then
-			cx:toast("error", "Axiom: cannot write " .. outPath .. ": " .. tostring(err))
-			return
-		end
-		tern.kv.set("ax.exported", outPath)
-		cx:toast("success", "Axiom: exported " .. outPath)
-		cx:open("file://" .. outPath)
-	end,
-})
-
 tern.command({
 	id = "tests",
 	title = "Axiom: Run module tests",
@@ -224,7 +125,10 @@ tern.command({
 	icon = "check",
 	run = function(cx)
 		local spec = require("./tests/spec")
-		local res = spec.run(readFile, function(line: string)
+		local res = spec.run(function(path: string): string?
+			local ok, text = pcall(tern.fs.read, path, 8 * 1024 * 1024)
+			return if ok and type(text) == "string" then text else nil
+		end, function(line: string)
 			tern.log.warn(line)
 		end)
 		cx:toast(if res.failed == 0 then "success" else "error",
@@ -234,7 +138,7 @@ tern.command({
 
 tern.command({
 	id = "dump-sheet",
-	title = "Axiom: Copy the preview stylesheet to tern.kv (debugging)",
+	title = "Axiom: Copy the installed stylesheet to tern.kv (debugging)",
 	group = "Axiom",
 	icon = "code",
 	run = function(_cx)
@@ -248,7 +152,6 @@ tern.command({
 	group = "Axiom",
 	icon = "revert",
 	run = function(cx)
-		cache = {}
 		installed = nil
 		install(cx)
 	end,

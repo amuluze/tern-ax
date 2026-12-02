@@ -37,7 +37,7 @@ tern plugin link /path/to/tern-ax      # 开发时保持目录热加载
 | `d` | 亮 / 暗 |
 | `[` `]` | 上一页 / 下一页 |
 | `+` `-` | 放大 / 缩小（1.25 倍步进） |
-| `0` | 按窗格宽度适配 |
+| `0` | 按窗格宽度适配（窗口未上报的缩放后也可用它） |
 | `1` | 100% |
 | `p` | 节点选择器（输入过滤，↑↓，↵） |
 | `g` | 诊断 |
@@ -50,10 +50,12 @@ tern plugin link /path/to/tern-ax      # 开发时保持目录热加载
 | 命令 | 作用 |
 | --- | --- |
 | Open design… | 询问 `.ax` 路径，在聚焦窗格旁打开预览 |
-| Export the focused preview page as HTML | 写出 `<设计稿>.<页>.html`（自包含，资源内联为 `data:` URI）并在浏览器块里打开 |
-| Rebuild preview stylesheets | 清空样式表缓存并重装 |
+| Rebuild preview stylesheets | 重新读取每个打开页的样式表并重装 |
 | Run module tests | 在本窗口运行纯逻辑测试并用 toast 报告结果 |
-| Copy the preview stylesheet to tern.kv (debugging) | 把已安装的 CSS 存进 `ax.debug.sheet` |
+| Copy the installed stylesheet to tern.kv (debugging) | 把窗口已安装的 CSS 存进 `ax.debug.sheet` |
+
+底部工具栏的 **下载** 按钮把当前页导出为自包含 HTML（`<设计稿>.<页>.html`，资源内联为
+`data:` URI），写在设计稿旁边并在浏览器块里打开。
 
 块会保存路径、页、缩放与主题：插件重载或会话重启后回到同一视图。块监听文件内容变化并自动重渲染。
 
@@ -78,8 +80,16 @@ tests/spec.luau      测试集（用命令面板命令运行）
 
 两个关键设计：
 
-- **CSS 住在窗口半。** Tern 的插件样式表是窗口级的（窗口入口里的 `tern.css(name, source)` 加 manifest 的 `styles`），块本身装不了。因此两个半区都从同一份文件重建**同一张**样式表——窗口半把它当 `(设计稿, 页)` 的纯函数——并且类名带上文件哈希（`ax-<hash>-cN`），两张设计稿并存也不会互相覆盖，且无需给选择器加嵌套前缀。
-- **缩放是档位，不是任意数。** 为了让样式表与窗格宽度无关，页根每个档位一个类（`ax-z1`…`ax-z24`，5%–400%）。"适配"选能放进 `列数 × 8px` 的最大档位；窗格缩放后按 `0` 重新适配。
+- **样式表由块生成、由窗口安装。** Tern 的插件样式表是窗口级的（窗口入口里的
+  `tern.css(name, source)` 加 manifest 的 `styles`），块本身装不了；而窗口半的定时器只有
+  50 ms 预算，装不下 2 MiB 设计稿的解码。于是块渲染出每个页的样式表、写到
+  `<插件数据目录>/sheets/<scope>.css`，窗口只读文件并调用 `tern.css`。scope 名带文件
+  哈希（`ax-<sha256>-p<页>`），两张设计稿并存不会互相覆盖，选择器也无需嵌套前缀。
+- **适配是量出来的，不是估的。** 页宽 = `列数 × Tern 的单元格宽度`
+  （`--ax-s: calc(<列数> * var(--sf-cw))`），样式表里每个设计 px 都是
+  `calc(<n> * var(--ax-u))`，`--ax-u = --ax-s / 页宽`。整页因此按 Tern 自己的单元格度量
+  精确缩放，窗格尺寸变化即时跟随，无需重新测量。手动缩放是档位
+  （`ax-zm1`…`ax-zm24`，5%–400%），100% 表示 1 设计 px = 1 CSS px。
 
 ## 限制
 
@@ -88,7 +98,8 @@ tests/spec.luau      测试集（用命令面板命令运行）
 - 注册表组件（`components` 里没有 `symbols` body 的声明）只能画成虚线占位框——插件无法得知应用的 React 组件。
 - Tern 没有向插件开放页面栅格化，所以**导出**是 HTML 而不是 PNG；可在浏览器块里打开或自行托管。
 - `tern.css` 样式表不会进入 Tern 的 Web 客户端标签页；在那里块显示为无样式框（manifest 的 `styles` 仍然生效）。目标是桌面应用。
-- "适配"用列数近似窗格 CSS 宽度，可能留下几像素边距或被裁掉几像素。
+- 页宽是整数个单元格（与 Tern 的网格一致），右侧可能留下不足一个单元格（几 px）的空隙。
+  Tern 只向**聚焦**的窗口发送 resize；在未聚焦的窗口里缩放后按 `0`（或聚焦窗口）重新适配。
 
 ## 开发
 

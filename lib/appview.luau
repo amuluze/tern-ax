@@ -77,6 +77,16 @@ function M.sheetOnly(loaded: session.Loaded, pageIndex: number): css.Sheet?
 	return sheet
 end
 
+-- The page's whole stylesheet text, as the host writes it for the window half to install.
+function M.pageSheet(loaded: session.Loaded, pageIndex: number): string?
+	local page = loaded.pages[pageIndex]
+	local sheet = M.sheetOnly(loaded, pageIndex)
+	if not page or not sheet then
+		return nil
+	end
+	return css.sheetText(sheet, loaded.doc and loaded.doc.tokens, { pageW = page.width })
+end
+
 local function pageView(state: session.State, api: Api): any
 	local page = session.page(state)
 	local sheet, root = M.sheetFor(state.loaded, state.view.page, api)
@@ -235,6 +245,7 @@ local function dockBar(state: session.State, api: Api): any
 		textNode(ui, zoomLabel, "muted"),
 		button(ui, "sun", "ax-theme", if state.view.dark then "Switch to the light theme" else "Switch to the dark theme", state.view.dark),
 		button(ui, "selection", "ax-picker", "Pick a node"),
+		button(ui, "download", "ax-export", "Export this page as HTML"),
 	}
 	local issues = #state.loaded.diag
 	if issues > 0 then
