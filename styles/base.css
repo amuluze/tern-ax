@@ -1,12 +1,12 @@
 /* Preview chrome. Every rule is scoped to this plugin's block kind or its own classes. */
 
-.sf-main[data-surface='plugin.ax.view'] {
+.sf-main[data-surface='plugin.ax.preview'] {
 	padding: 0 !important;
 	gap: 0 !important;
 }
 
-.sf-main[data-surface='plugin.ax.view'],
-.sf-dock[data-surface='plugin.ax.view'] {
+.sf-main[data-surface='plugin.ax.preview'],
+.sf-dock[data-surface='plugin.ax.preview'] {
 	overflow: hidden;
 }
 

@@ -25,7 +25,7 @@ end
 
 -- Design px scale through `--ax-u` (one design px at the pane's exact width), so every
 -- length follows the pane without the block ever knowing its pixel size.
-local function nfmt(n: number): string
+function M.nfmt(n: number): string
 	if n == math.floor(n) and math.abs(n) < 1e9 then
 		return string.format("%d", n)
 	end
@@ -36,7 +36,7 @@ function M.scaled(n: number): string
 	if n == 0 then
 		return "0"
 	end
-	return "calc(" .. nfmt(n) .. " * var(--ax-u))"
+	return "calc(" .. M.nfmt(n) .. " * var(--ax-u))"
 end
 
 -- A number is design px; a token becomes var(); a px literal scales; "%" and other units pass.
@@ -315,7 +315,8 @@ end
 function M.sheetText(sheet: Sheet, tokens: { [string]: any }?, spec: SheetSpec): string
 	local light, dark = tokenBlock(tokens)
 	local root = ".ax-page." .. sheet.scope
-	local unit = "--ax-u:calc(var(--ax-s) / " .. nfmt(spec.pageW) .. ")"
+	local pageW = math.max(1, spec.pageW)
+	local unit = "--ax-u:calc(var(--ax-s) / " .. M.nfmt(pageW) .. ")"
 	local out = { root .. "{" .. unit .. (if light ~= "" then ";" .. light else "") .. "}" }
 	if dark ~= "" then
 		table.insert(out, root .. ".ax-dark{" .. dark .. "}")
@@ -328,7 +329,7 @@ function M.sheetText(sheet: Sheet, tokens: { [string]: any }?, spec: SheetSpec):
 	end
 	-- Manual zoom: a fixed page width, so 100% is one design px per CSS px.
 	for i, z in M.ZOOMS do
-		table.insert(out, root .. ".ax-zm" .. tostring(i) .. "{--ax-s:" .. nfmt(spec.pageW * z) .. "px}")
+		table.insert(out, root .. ".ax-zm" .. tostring(i) .. "{--ax-s:" .. M.nfmt(pageW * z) .. "px}")
 	end
 	for _, rule in sheet.rules do
 		table.insert(out, rule)

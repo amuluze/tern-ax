@@ -2,13 +2,14 @@
 -- Preview state: which design is open, which page, zoom, theme, and the overlays.
 -- Pure transitions; the block (host.luau) and the tests drive the same functions.
 
+local css = require("./css")
 local load = require("./load")
 
 export type Loaded = load.Loaded
 
 export type View = {
 	page: number,
-	zoom: number, -- the manual factor, used while `fit` is false
+	zoomIx: number, -- the manual zoom ladder step, used while `fit` is false
 	fit: boolean,
 	dark: boolean,
 }
@@ -40,8 +41,8 @@ local M = {}
 M.MIN_ZOOM = 0.05
 M.MAX_ZOOM = 4
 
--- A cell is about 8 design px wide at the region's 13px design size; the design fits the
--- pane's width in cells. Exactness is not needed: the user can step the zoom.
+-- Only seeds the first manual zoom step out of fit; the fit itself is exact (the sheet
+-- uses the pane's own cell width). A cell is about 8 design px at the 13px design size.
 M.CELL_PX = 8
 
 local function clamp(v: number, lo: number, hi: number): number
@@ -60,7 +61,8 @@ function M.basename(path: string): string
 	return (string.match(path, "([^/]*)$")) or ""
 end
 
--- Fits `width` design px into `cols` cells of the pane.
+-- The fitted scale of `width` design px in a pane `cols` cells wide, as a starting point for
+-- manual zooming (the layout itself is scaled by CSS from the real cell width).
 function M.fitZoom(pageWidth: number, cols: number): number
 	if pageWidth <= 0 then
 		return 1
@@ -75,7 +77,7 @@ function M.new(path: string, readFile: load.ReadFile, saved: Saved?, cols: numbe
 		path = path,
 		base = if path ~= "" then M.dirname(path) else "",
 		loaded = loaded,
-		view = { page = 1, zoom = 1, fit = true, dark = false },
+		view = { page = 1, zoomIx = M.indexOf(1), fit = true, dark = false },
 		sel = nil,
 		overlay = nil,
 		filter = "",
@@ -84,7 +86,7 @@ function M.new(path: string, readFile: load.ReadFile, saved: Saved?, cols: numbe
 	}
 	if saved then
 		state.view.page = math.max(1, math.floor(tonumber(saved.page) or 1))
-		state.view.zoom = clamp(tonumber(saved.zoom) or 1, M.MIN_ZOOM, M.MAX_ZOOM)
+		state.view.zoomIx = M.indexOf(tonumber(saved.zoom) or 1)
 		state.view.fit = saved.fit ~= false
 		state.view.dark = saved.dark == true
 	end
@@ -93,6 +95,25 @@ function M.new(path: string, readFile: load.ReadFile, saved: Saved?, cols: numbe
 		state.view.page = 1
 	end
 	return state
+end
+
+-- The ladder step at or below `z`, as a one-based index.
+function M.indexOf(z: number): number
+	local ix = 1
+	for i, v in css.ZOOMS do
+		if v <= z + 1e-9 then
+			ix = i
+		end
+	end
+	return ix
+end
+
+function M.zoomLabel(state: State): string
+	if state.view.fit then
+		return "fit"
+	end
+	local _, label = css.zoomStep(css.ZOOMS[state.view.zoomIx])
+	return label
 end
 
 -- Re-reads the file; true when the document changed (and pages were replaced).
@@ -112,16 +133,32 @@ end
 
 function M.zoomOf(state: State): number
 	if not state.view.fit then
-		return state.view.zoom
+		return css.ZOOMS[state.view.zoomIx]
 	end
 	local page = M.page(state)
 	return M.fitZoom(if page then page.width else 0, state.cols)
 end
 
+-- The ladder step a fit lands on: the page's scaled width at `cols` cells.
+function M.fitIndex(state: State): number
+	return math.max(1, M.indexOf(M.zoomOf(state)))
+end
+
 function M.zoomStep(state: State, dir: string)
-	local z = M.zoomOf(state) * (if dir == "out" then 1 / 1.25 else 1.25)
+	local ix = if state.view.fit then M.fitIndex(state) else state.view.zoomIx
+	if state.view.fit then
+		-- Leave fit at the neighbouring step: in goes to the first step above the fit.
+		local seed = M.zoomOf(state)
+		if dir == "in" then
+			ix = math.min(#css.ZOOMS, ix + (if css.ZOOMS[ix] <= seed + 1e-9 then 1 else 0))
+		else
+			ix = math.max(1, ix - (if css.ZOOMS[ix] >= seed - 1e-9 then 1 else 0))
+		end
+	else
+		ix = if dir == "in" then math.min(#css.ZOOMS, ix + 1) else math.max(1, ix - 1)
+	end
 	state.view.fit = false
-	state.view.zoom = clamp(z, M.MIN_ZOOM, M.MAX_ZOOM)
+	state.view.zoomIx = ix
 end
 
 function M.zoomFit(state: State)
@@ -130,7 +167,7 @@ end
 
 function M.zoomReset(state: State)
 	state.view.fit = false
-	state.view.zoom = 1
+	state.view.zoomIx = M.indexOf(1)
 end
 
 function M.setPage(state: State, page: number)
@@ -153,7 +190,7 @@ function M.saved(state: State): Saved
 	return {
 		path = state.path,
 		page = state.view.page,
-		zoom = state.view.zoom,
+		zoom = css.ZOOMS[state.view.zoomIx],
 		fit = state.view.fit,
 		dark = state.view.dark,
 	}

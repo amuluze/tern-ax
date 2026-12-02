@@ -8,10 +8,11 @@ local render = require("./render")
 type VNode = render.VNode
 
 export type Opts = {
-	scope: string, -- the design's class scope ("ax-<hash>")
+	scope: string, -- the page's class scope ("ax-<hash>-p<page>")
+	pageW: number,
 	tokens: { [string]: any }?,
 	dark: boolean,
-	zoom: number, -- snapped onto the block's ladder
+	zoom: number, -- 1 exports at design size (one design px per CSS px)
 	assetUrl: ((path: string) -> string?)?,
 	background: string?,
 }
@@ -72,21 +73,24 @@ function M.page(root: VNode, opts: Opts): string
 		return "<div" .. classAttr .. ">" .. body .. "</div>"
 	end
 
-	local step = select(1, css.zoomStep(opts.zoom))
-	local classes: { string } = { "ax-page", sheet.scope, "ax-z" .. tostring(step) }
+	local classes: { string } = { "ax-page", sheet.scope }
 	if opts.dark then
 		table.insert(classes, "ax-dark")
 	end
+	-- The exported page has no pane: its unit is one design px, scaled by `zoom` through
+	-- the page width (so `zoom` is a plain size choice, not a fit).
 	local inner = ""
 	for _, child in root.children do
 		inner = inner .. conv(child)
 	end
 	local bg = opts.background or "transparent"
 	return "<!doctype html><html><head><meta charset=\"utf-8\"><style>"
-		.. css.sheetText(sheet, opts.tokens)
+		.. css.sheetText(sheet, opts.tokens, { pageW = opts.pageW })
 		.. "html,body{margin:0;padding:0;background:" .. bg .. "}</style></head><body><div class=\""
 		.. table.concat(classes, " ")
-		.. "\" style=\""
+		.. "\" style=\"--ax-s:"
+		.. css.nfmt(opts.pageW * opts.zoom)
+		.. "px;"
 		.. escAttr(root.css)
 		.. "\">"
 		.. inner

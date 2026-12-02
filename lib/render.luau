@@ -317,6 +317,7 @@ build = function(node: any, parentDir: string, theme: string, ctx: Ctx, path: st
 			tostring(vb[1] or 0), tostring(vb[2] or 0), tostring(vb[3] or w), tostring(vb[4] or h),
 			tostring(node.geometry or ""))
 		table.insert(parts, "flex-shrink:0")
+		table.insert(parts, "width:" .. css.scaled(w) .. ";height:" .. css.scaled(h))
 		table.insert(parts, "fill:" .. (css.paint(node.fill) or "none"))
 		local stroke = css.paint(node.stroke)
 		if stroke then

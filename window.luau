@@ -39,9 +39,10 @@ local function sheetFor(path: string, page: number): string
 	local loaded = load.load(path, readFile)
 	local out = ""
 	if loaded.ok then
+		local spec = loaded.pages[page]
 		local sheet = appview.sheetOnly(loaded, page)
-		if sheet then
-			out = css.sheetText(sheet, loaded.doc and loaded.doc.tokens)
+		if sheet and spec then
+			out = css.sheetText(sheet, loaded.doc and loaded.doc.tokens, { pageW = spec.width })
 		end
 	end
 	cache[key] = { hash = hash, text = out }
@@ -197,7 +198,8 @@ tern.command({
 			path = "/pages/" .. tostring(pageIndex),
 		})
 		local html = html_out.page(root, {
-			scope = "ax-" .. loaded.hash,
+			scope = appview.scopeOf(loaded, pageIndex),
+			pageW = page.width,
 			tokens = loaded.doc and loaded.doc.tokens,
 			dark = info.dark == true,
 			zoom = 1,

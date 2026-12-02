@@ -30,13 +30,18 @@ local function button(ui: uit.UI, icon: string, action: string, title: string, o
 	return ui.button(nil, { icon = icon, title = title, size = "sm", on = on, actions = { click = action } })
 end
 
+-- A page's class scope: two pages of one design differ only in their unit and classes.
+function M.scopeOf(loaded: session.Loaded, pageIndex: number): string
+	return "ax-" .. loaded.hash .. "-p" .. tostring(pageIndex)
+end
+
 -- Renders `page` with a fresh sheet: the class ids and rules for that page.
 function M.sheetFor(loaded: session.Loaded, pageIndex: number, api: Api): (css.Sheet?, any?)
 	local page = loaded.pages[pageIndex]
 	if not page then
 		return nil
 	end
-	local sheet = css.newSheet("ax-" .. loaded.hash)
+	local sheet = css.newSheet(M.scopeOf(loaded, pageIndex))
 	local ctx: render.Ctx = {
 		tokens = loaded.doc and loaded.doc.tokens,
 		icon = api.icon,
@@ -55,7 +60,7 @@ function M.sheetOnly(loaded: session.Loaded, pageIndex: number): css.Sheet?
 	if not page then
 		return nil
 	end
-	local sheet = css.newSheet("ax-" .. loaded.hash)
+	local sheet = css.newSheet(M.scopeOf(loaded, pageIndex))
 	local ctx: render.Ctx = {
 		tokens = loaded.doc and loaded.doc.tokens,
 		icon = function(): string?
@@ -87,8 +92,12 @@ local function pageView(state: session.State, api: Api): any
 	}
 	local pageNode = render.page(page, ctx)
 	local node = tern_out.tree(pageNode, sheet, api.ui, api.blob, api.asset, state.base)
-	local step = select(1, css.zoomStep(session.zoomOf(state)))
-	local classes: { string } = { "ax-page", sheet.scope, "ax-z" .. tostring(step) }
+	-- The pane's width in design px, from its exact column count and Tern's cell width.
+	local cols = math.max(1, math.min(css.MAX_COLS, math.floor(state.cols + 0.5)))
+	local classes: { string } = { "ax-page", sheet.scope, "ax-s" .. tostring(cols) }
+	if not state.view.fit then
+		table.insert(classes, "ax-zm" .. tostring(state.view.zoomIx))
+	end
 	if state.view.dark then
 		table.insert(classes, "ax-dark")
 	end
@@ -214,7 +223,7 @@ local function dockBar(state: session.State, api: Api): any
 	local ui = api.ui
 	local page = session.page(state)
 	local total = #state.loaded.pages
-	local _, zoomLabel = css.zoomStep(session.zoomOf(state))
+	local zoomLabel = session.zoomLabel(state)
 	local items: { any } = {
 		button(ui, "chev", "ax-page=prev", "Previous page"),
 		textNode(ui, string.format("%d/%d", state.view.page, math.max(1, total)), "muted"),

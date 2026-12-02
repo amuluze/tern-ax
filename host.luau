@@ -141,6 +141,10 @@ tern.block.define("preview", {
 	end,
 
 
+	resize = function(state: State, cols: number, _rows: number, _cx: any)
+		state.cols = cols
+	end,
+
 	save = function(state: State)
 		return session.saved(state)
 	end,

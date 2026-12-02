@@ -77,21 +77,24 @@ function M.run(read: (path: string) -> string?, log: (line: string) -> ()): Resu
 	eq(css.sheetClass(sheet, "padding:4px"), css.sheetClass(sheet, "padding:4px"), "class dedupe")
 	ok(css.sheetClass(sheet, "padding:8px") ~= "ax-deadbeef-c1", "distinct declarations")
 	has(sheet.rules[1], ".ax-deadbeef-c1{padding:4px}", "class rule shape")
-	eq(css.length(12), "12px", "length number")
+	eq(css.length(12), "calc(12 * var(--ax-u))", "length scales through the unit")
 	eq(css.length("$gap"), "var(--t-gap)", "length token")
 	eq(css.length("50%"), "50%", "length literal")
 	eq(css.paint("$accent"), "var(--t-accent)", "paint token")
 	eq(css.fontStack("Inter"), "Inter, system-ui, sans-serif", "font stack literal")
 	eq(css.fontStack("SF Pro Display"), '"SF Pro Display", system-ui, sans-serif', "font stack quoted")
 	eq(css.fontStack("ui-monospace"), "ui-monospace", "font stack generic")
-	local text = css.sheetText(sheet, sink.doc.tokens)
-	has(text, ".ax-page.ax-deadbeef{", "light token rule on the design root")
+	local text = css.sheetText(sheet, sink.doc.tokens, { pageW = 960 })
+	has(text, ".ax-page.ax-deadbeef{--ax-u:calc(var(--ax-s) / 960)", "page unit from the design width")
 	has(text, "--t-bg:#ffffff", "light token value")
 	has(text, ".ax-page.ax-deadbeef.ax-dark{", "dark token rule")
 	has(text, "--t-bg:#111318", "dark token value")
+	has(text, "--t-radius:calc(10 * var(--ax-u))", "dimension tokens scale with the page")
 	has(text, ".ax-deadbeef .ax-force-dark{", "node-level dark re-declares tokens")
-	has(text, ".ax-page.ax-deadbeef.ax-z13{zoom:0.6}", "zoom ladder class")
-	eq(select(2, css.zoomStep(0.615)), "60%", "fit snaps to a ladder step")
+	has(text, ".ax-page.ax-deadbeef.ax-s34{--ax-s:calc(34 * var(--sf-cw, 8px))}", "fit basis is the pane's exact cell width")
+	has(text, ".ax-page.ax-deadbeef.ax-zm17{--ax-s:960px}", "manual zoom at design size")
+	eq(css.ZOOMS[17], 1, "ladder step 17 is 100%")
+	eq(select(2, css.zoomStep(0.615)), "60%", "key 0 label")
 	eq(select(2, css.zoomStep(1)), "100%", "zoom label at 100%")
 
 	-- render --------------------------------------------------------------------------------
@@ -103,16 +106,16 @@ function M.run(read: (path: string) -> string?, log: (line: string) -> ()): Resu
 	local emptySheet = appview.sheetFor(empty, 1, stubApi)
 	ok(emptySheet ~= nil, "sheetFor renders the page")
 	if emptySheet then
-		local sheetText = css.sheetText(emptySheet, empty.doc.tokens)
-		has(sheetText, "width:480px", "page root declares the design width")
-		has(sheetText, "height:280px", "page root declares the design height")
-		has(sheetText, "padding:24px", "page root declares the padding")
+		local sheetText = css.sheetText(emptySheet, empty.doc.tokens, { pageW = 480 })
+		has(sheetText, "width:calc(480 * var(--ax-u))", "page root declares the design width")
+		has(sheetText, "height:calc(280 * var(--ax-u))", "page root declares the design height")
+		has(sheetText, "padding:calc(24 * var(--ax-u))", "page root declares the padding")
 		has(sheetText, "display:flex;flex-direction:column", "page root is a column")
 	end
 	local ctx: render.Ctx = { tokens = sink.doc.tokens, icon = function(): string? return nil end, theme = "light", diag = {}, path = "" }
 	local root = render.page(sink.pages[1], ctx)
 	eq(root.kind, "el", "page vnode is an element")
-	has(root.css, "width:960px", "page box width")
+	has(root.css, "width:calc(960 * var(--ax-u))", "page box width scales")
 	has(root.css, "overflow:hidden", "page box clips")
 	local found = false
 	local function scan(node: any)
@@ -132,8 +135,8 @@ function M.run(read: (path: string) -> string?, log: (line: string) -> ()): Resu
 	has(overlay.css, "display:contents", "overlay wrapper is display:contents")
 	local box = overlay.children[1]
 	has(box.css, "position:absolute", "overlay box absolute")
-	has(box.css, "right:12px", "overlay right offset")
-	has(box.css, "top:12px", "overlay top offset")
+	has(box.css, "right:calc(12 * var(--ax-u))", "overlay right offset scales")
+	has(box.css, "top:calc(12 * var(--ax-u))", "overlay top offset scales")
 
 	-- serializers ---------------------------------------------------------------------------
 	-- Mirrors tern.ui's wire nodes ({k, p, c}) so the serializer's output can be asserted.
@@ -168,9 +171,9 @@ function M.run(read: (path: string) -> string?, log: (line: string) -> ()): Resu
 			tokens = empty.doc.tokens, icon = iconApi.icon, theme = "light", diag = {}, path = "",
 		}) :: any, s2, iconApi.ui, iconApi.blob, nil, "")
 		eq(node.p.key, "page", "root key")
-		has(node.p.class, "ax-" .. empty.hash .. "-c1", "root class carries the design hash")
-		local doc = css.sheetText(s2, empty.doc.tokens)
-		has(doc, "[data-role='ax-" .. empty.hash .. "-r", "image roles have rules")
+		has(node.p.class, "ax-" .. empty.hash .. "-p1-c1", "root class carries the page scope")
+		local doc = css.sheetText(s2, empty.doc.tokens, { pageW = 480 })
+		has(doc, "[data-role='ax-" .. empty.hash .. "-p1-r", "image roles have rules")
 		local iconNode = node.c[1].c[1]
 		eq(iconNode.k, "image", "icon serializes as an image")
 		ok(iconNode.p.blob ~= nil, "icon image has a blob")
@@ -179,10 +182,11 @@ function M.run(read: (path: string) -> string?, log: (line: string) -> ()): Resu
 	if hs then
 		local html = html_out.page(render.page(empty.pages[1], {
 			tokens = empty.doc.tokens, icon = function(): string? return nil end, theme = "light", diag = {}, path = "",
-		}) :: any, { scope = "ax-" .. empty.hash, tokens = empty.doc.tokens, dark = false, zoom = 0.6 })
+		}) :: any, { scope = appview.scopeOf(empty, 1), pageW = 480, tokens = empty.doc.tokens, dark = false, zoom = 1 })
 		has(html, "<!doctype html>", "html doctype")
-		has(html, 'class="ax-page', "html root class")
+		has(html, 'class="ax-page ax-' .. empty.hash .. '-p1"', "html root class")
 		has(html, "<style>", "html has a style block")
+		has(html, "--ax-s:480px", "html sets the page unit explicitly")
 		has(html, "暂无订单", "html carries the headline text")
 	end
 
@@ -210,7 +214,9 @@ function M.run(read: (path: string) -> string?, log: (line: string) -> ()): Resu
 
 	local restored = session.new(FIX .. "kitchen-sink.ax", read, { path = "x", page = 2, zoom = 1.5, fit = false, dark = true }, 100)
 	eq(restored.view.page, 2, "restored page")
-	eq(restored.view.zoom, 1.5, "restored zoom")
+	eq(restored.view.fit, false, "restored manual zoom")
+	eq(restored.view.zoomIx, 19, "restored ladder step")
+	eq(session.zoomLabel(restored), "150%", "restored zoom label")
 	eq(restored.view.dark, true, "restored dark")
 
 	session.toggleOverlay(st, "picker")
