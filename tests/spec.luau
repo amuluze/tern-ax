@@ -219,6 +219,56 @@ function M.run(read: (path: string) -> string?, log: (line: string) -> ()): Resu
 	eq(session.zoomLabel(restored), "150%", "restored zoom label")
 	eq(restored.view.dark, true, "restored dark")
 
+	-- overview / contact sheet --------------------------------------------------------------
+	local perRow, widthCols = session.gridLayout(103)
+	eq(perRow, 3, "overview fits three pages across 103 cells")
+	eq(widthCols, 31, "overview thumbnail width in cells")
+	local narrowRow, narrowWidth = session.gridLayout(40)
+	eq(narrowRow, 1, "overview keeps one page across in a narrow pane")
+	eq(narrowWidth, 36, "narrow thumbnail fills the pane")
+	local wideRow, wideWidth = session.gridLayout(200)
+	eq(wideRow, 4, "overview caps at four pages across")
+	eq(wideWidth, 47, "wide thumbnail width in cells")
+	eq(session.saved(st).grid, false, "single page saved by default")
+	session.toggleGrid(st)
+	eq(session.saved(st).grid, true, "overview saved")
+	local restoredGrid = session.new(FIX .. "kitchen-sink.ax", read, { grid = true }, 100)
+	eq(restoredGrid.grid, true, "restored overview")
+	local pages = appview.pagesSheet(sink)
+	ok(pages ~= nil, "overview sheet exists")
+	if pages then
+		has(pages, ".ax-page.ax-" .. sink.hash .. "-p1{", "overview sheet has page one")
+		has(pages, ".ax-page.ax-" .. sink.hash .. "-p2{", "overview sheet has page two")
+	end
+	eq(appview.gridScope(sink), "ax-" .. sink.hash .. "-grid", "overview scope")
+	local gridState = session.new(FIX .. "kitchen-sink.ax", read, { grid = true }, 100)
+	local gridView = appview.build(gridState, iconApi)
+	local sawGrid, cellCount, pageCount = false, 0, 0
+	local function walkView(node: any)
+		if type(node) ~= "table" then
+			return
+		end
+		local class = type(node.p) == "table" and node.p.class or nil
+		if type(class) == "string" then
+			if class == "ax-grid" then
+				sawGrid = true
+			end
+			if string.find(class, "ax-cell", 1, true) then
+				cellCount += 1
+			end
+			if string.find(class, "ax-page", 1, true) then
+				pageCount += 1
+			end
+		end
+		for _, child in node.c or {} do
+			walkView(child)
+		end
+	end
+	walkView(gridView.main)
+	ok(sawGrid, "overview builds the grid container")
+	eq(cellCount, 2, "overview draws one cell per page")
+	eq(pageCount, 2, "overview draws every page")
+
 	session.toggleOverlay(st, "picker")
 	eq(st.overlay, "picker", "picker opened")
 	eq(session.filtered(st, 500)[1].page, 1, "picks start at page one")

@@ -35,8 +35,8 @@ function M.scopeOf(loaded: session.Loaded, pageIndex: number): string
 	return "ax-" .. loaded.hash .. "-p" .. tostring(pageIndex)
 end
 
--- Renders `page` with a fresh sheet: the class ids and rules for that page.
-function M.sheetFor(loaded: session.Loaded, pageIndex: number, api: Api): (css.Sheet?, any?)
+-- Renders `page` with a fresh sheet: the class ids and rules for that page, and its Tern node.
+function M.sheetFor(loaded: session.Loaded, pageIndex: number, api: Api, base: string?): (css.Sheet?, any?)
 	local page = loaded.pages[pageIndex]
 	if not page then
 		return nil
@@ -50,8 +50,8 @@ function M.sheetFor(loaded: session.Loaded, pageIndex: number, api: Api): (css.S
 		path = "/pages/" .. tostring(pageIndex),
 	}
 	local root = render.page(page, ctx)
-	tern_out.tree(root, sheet, api.ui, api.blob, api.asset, "")
-	return sheet, root
+	local node = tern_out.tree(root, sheet, api.ui, api.blob, api.asset, base or "")
+	return sheet, node
 end
 
 -- The design's sheet alone: same class ids, no nodes and no blobs (the window half calls it).
@@ -87,21 +87,31 @@ function M.pageSheet(loaded: session.Loaded, pageIndex: number): string?
 	return css.sheetText(sheet, loaded.doc and loaded.doc.tokens, { pageW = page.width })
 end
 
-local function pageView(state: session.State, api: Api): any
-	local page = session.page(state)
-	local sheet, root = M.sheetFor(state.loaded, state.view.page, api)
-	if not page or not sheet or not root then
+-- One stylesheet holding every page's scope, so one block can draw them all at once.
+function M.pagesSheet(loaded: session.Loaded): string?
+	local parts: { string } = {}
+	for i = 1, #loaded.pages do
+		local text = M.pageSheet(loaded, i)
+		if text then
+			table.insert(parts, text)
+		end
+	end
+	if #parts == 0 then
 		return nil
 	end
-	local ctx: render.Ctx = {
-		tokens = state.loaded.doc and state.loaded.doc.tokens,
-		icon = api.icon,
-		theme = if state.view.dark then "dark" else "light",
-		diag = {},
-		path = "/pages/" .. tostring(state.view.page),
-	}
-	local pageNode = render.page(page, ctx)
-	local node = tern_out.tree(pageNode, sheet, api.ui, api.blob, api.asset, state.base)
+	return table.concat(parts, "\n")
+end
+
+function M.gridScope(loaded: session.Loaded): string
+	return "ax-" .. loaded.hash .. "-grid"
+end
+
+local function pageView(state: session.State, api: Api): any
+	local page = session.page(state)
+	local sheet, node = M.sheetFor(state.loaded, state.view.page, api, state.base)
+	if not page or not sheet or not node then
+		return nil
+	end
 	-- The pane's width in design px, from its exact column count and Tern's cell width.
 	local cols = math.max(1, math.min(css.MAX_COLS, math.floor(state.cols + 0.5)))
 	local classes: { string } = { "ax-page", sheet.scope, "ax-s" .. tostring(cols) }
@@ -117,6 +127,61 @@ local function pageView(state: session.State, api: Api): any
 	return node
 end
 
+-- Every page in one scrollable contact sheet. Each page keeps its own sheet scope and is
+-- sized in Tern cells, so the whole page (layout, text, images) scales uniformly.
+local function gridView(state: session.State, api: Api): any
+	local ui = api.ui
+	local loaded = state.loaded
+	local _, widthCols = session.gridLayout(state.cols)
+	local cells: { any } = {}
+	for i, page in loaded.pages do
+		local sheet, root = M.sheetFor(loaded, i, api, state.base)
+		if sheet and root then
+			local classes: { string } = { "ax-page", sheet.scope, "ax-s" .. tostring(widthCols) }
+			if state.view.dark then
+				table.insert(classes, "ax-dark")
+			end
+			local own = root.p.class
+			root.p.class = table.concat(classes, " ") .. (if own then " " .. own else "")
+			root.p.key = "page" .. tostring(i)
+			local name = tostring(page.name or ("Page " .. tostring(i)))
+			local caption = ui.el("div", { key = "cap" .. tostring(i), class = "ax-cap" }, {
+				ui.button(name, {
+					key = "open" .. tostring(i),
+					size = "sm",
+					variant = "quiet",
+					title = "Open " .. name .. " at full size",
+					actions = { click = "ax-openpage=" .. tostring(i) },
+				}),
+				textNode(ui, string.format("%d×%d", page.width, page.height), "dim"),
+			})
+			table.insert(cells, ui.el("div", {
+				key = "cell" .. tostring(i),
+				class = "ax-cell",
+				title = "Open " .. name,
+				actions = { click = "ax-openpage=" .. tostring(i) },
+			}, {
+				root,
+				caption,
+				ui.el("div", {
+					key = "hit" .. tostring(i),
+					class = "ax-hit",
+					title = "Open " .. name,
+					actions = { click = "ax-openpage=" .. tostring(i) },
+				}),
+			}))
+		end
+	end
+	local head = ui.el("div", { key = "head", class = "ax-grid-head" }, {
+		textNode(ui, string.format("%d pages", #loaded.pages), "strong"),
+		textNode(ui, "Click a page to open it; o returns to the single page.", "dim"),
+	})
+	return ui.node("col", { key = "overview", gap = "sm" }, {
+		head,
+		ui.el("div", { key = "grid", class = "ax-grid" }, cells),
+	})
+end
+
 local function emptyMain(ui: uit.UI, state: session.State): any
 	local used = state.loaded.doc and state.loaded.doc.name
 	local lines: { any } = {
@@ -128,6 +193,7 @@ local function emptyMain(ui: uit.UI, state: session.State): any
 			{ { ui.span("[ ]", "key") }, { "previous / next page" } },
 			{ { ui.span("+ − 0 1", "key") }, { "zoom in, out, fit, 100%" } },
 			{ { ui.span("p", "key") }, { "pick a node" } },
+			{ { ui.span("o", "key") }, { "all pages at once" } },
 			{ { ui.span("g", "key") }, { "diagnostics" } },
 			{ { ui.span("?", "key") }, { "help" } },
 		}),
@@ -222,6 +288,7 @@ local function helpLayer(api: Api): any
 			{ { ui.span("0", "key") }, { "fit to width" } },
 			{ { ui.span("1", "key") }, { "100%" } },
 			{ { ui.span("p", "key") }, { "pick a node" } },
+			{ { ui.span("o", "key") }, { "all pages at once" } },
 			{ { ui.span("g", "key") }, { "diagnostics" } },
 			{ { ui.span("r", "key") }, { "reload the file" } },
 			{ { ui.span("esc", "key") }, { "close a dialog" } },
@@ -239,6 +306,7 @@ local function dockBar(state: session.State, api: Api): any
 		textNode(ui, string.format("%d/%d", state.view.page, math.max(1, total)), "muted"),
 		textNode(ui, if page then page.name else "—"),
 		button(ui, "chev-r", "ax-page=next", "Next page"),
+		button(ui, "list", "ax-grid", if state.grid then "Show one page" else "Show all pages", state.grid),
 		button(ui, "zoom-out", "ax-zoom=out", "Zoom out"),
 		button(ui, "fit", "ax-zoom=fit", "Fit to width", state.view.fit),
 		button(ui, "zoom-in", "ax-zoom=in", "Zoom in"),
@@ -260,7 +328,7 @@ end
 function M.build(state: session.State, api: Api): View
 	local ui = api.ui
 	local ok = state.loaded.ok
-	local main = if ok then pageView(state, api) else nil
+	local main = if ok and state.grid then gridView(state, api) elseif ok then pageView(state, api) else nil
 	if not main then
 		main = emptyMain(ui, state)
 	else

@@ -63,9 +63,16 @@ local function publish(state: State)
 		open = {}
 	end
 	local entry: { [string]: any } = { path = state.path, page = state.view.page, dark = state.view.dark }
-	local text = appview.pageSheet(state.loaded, state.view.page)
+	local text: string? = nil
+	local scope = ""
+	if state.grid then
+		text = appview.pagesSheet(state.loaded)
+		scope = appview.gridScope(state.loaded)
+	else
+		text = appview.pageSheet(state.loaded, state.view.page)
+		scope = appview.scopeOf(state.loaded, state.view.page)
+	end
 	if text and text ~= "" then
-		local scope = appview.scopeOf(state.loaded, state.view.page)
 		local file = SHEETS .. "/" .. scope .. ".css"
 		pcall(tern.fs.mkdir, tern.plugin.data .. "/" .. SHEETS)
 		local wrote, err = pcall(tern.fs.write, tern.plugin.data .. "/" .. file, text)
@@ -222,7 +229,18 @@ tern.block.define("preview", {
 		local value = tostring(ev.value or "")
 		if act == "ax-page" then
 			session.pageStep(state, value)
+			state.grid = false
 			publish(state)
+		elseif act == "ax-grid" then
+			session.toggleGrid(state)
+			publish(state)
+		elseif act == "ax-openpage" then
+			local page = tonumber(value)
+			if page then
+				session.setPage(state, page)
+				state.grid = false
+				publish(state)
+			end
 		elseif act == "ax-zoom" then
 			if value == "in" or value == "out" then
 				session.zoomStep(state, value)
@@ -248,6 +266,7 @@ tern.block.define("preview", {
 				local pick = picks[index + 1]
 				if pick then
 					session.select(state, pick)
+					state.grid = false
 					publish(state)
 				end
 			end
@@ -312,12 +331,17 @@ tern.block.define("preview", {
 			session.zoomReset(state)
 		elseif name == "[" then
 			session.pageStep(state, "prev")
+			state.grid = false
 			publish(state)
 		elseif name == "]" then
 			session.pageStep(state, "next")
+			state.grid = false
 			publish(state)
 		elseif name == "d" then
 			session.toggleDark(state)
+		elseif name == "o" then
+			session.toggleGrid(state)
+			publish(state)
 		elseif name == "p" then
 			session.toggleOverlay(state, "picker")
 		elseif name == "g" then

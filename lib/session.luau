@@ -26,6 +26,7 @@ export type State = {
 	filter: string,
 	cursor: number,
 	cols: number, -- the pane's width in cells, for fit
+	grid: boolean, -- all pages at once, as a contact sheet
 }
 
 export type Saved = {
@@ -34,6 +35,7 @@ export type Saved = {
 	zoom: number?,
 	fit: boolean?,
 	dark: boolean?,
+	grid: boolean?,
 }
 
 local M = {}
@@ -83,6 +85,7 @@ function M.new(path: string, readFile: load.ReadFile, saved: Saved?, cols: numbe
 		filter = "",
 		cursor = 1,
 		cols = cols or 110,
+		grid = saved ~= nil and saved.grid == true,
 	}
 	if saved then
 		state.view.page = math.max(1, math.floor(tonumber(saved.page) or 1))
@@ -191,6 +194,20 @@ function M.toggleDark(state: State)
 	state.view.dark = not state.view.dark
 end
 
+function M.toggleGrid(state: State)
+	state.grid = not state.grid
+end
+
+-- Contact-sheet geometry: pages per row and each thumbnail's width in Tern cells.
+-- Keeps a thumbnail near 30 cells wide, never more than four across.
+function M.gridLayout(cols: number): (number, number)
+	local c = math.max(8, math.floor(cols + 0.5))
+	local perRow = clamp(math.floor((c - 4) / 30), 1, 4)
+	local gap = 2
+	local available = c - 4 - (perRow - 1) * gap
+	return perRow, math.max(8, math.floor(available / perRow))
+end
+
 function M.saved(state: State): Saved
 	return {
 		path = state.path,
@@ -198,6 +215,7 @@ function M.saved(state: State): Saved
 		zoom = css.ZOOMS[state.view.zoomIx],
 		fit = state.view.fit,
 		dark = state.view.dark,
+		grid = state.grid,
 	}
 end
 

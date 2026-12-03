@@ -36,6 +36,7 @@ Open a preview:
 | --- | --- |
 | `d` | light / dark |
 | `[` `]` | previous / next page |
+| `o` | all pages at once (contact sheet); click a page to open it |
 | `+` `-` | zoom in / out (1.25× steps) |
 | `0` | fit the page to the pane's width (also after a resize the window did not report) |
 | `1` | 100% |
@@ -58,7 +59,20 @@ The dock's **download** button exports the page you see as a self-contained HTML
 (`<design>.<page>.html`, assets inlined as `data:` URIs) beside the design and opens it in a
 browser block.
 
-The block saves its path, page, zoom and theme, so a reload or a session restart reopens the same view. A block watches its file and re-renders when the bytes change.
+The block saves its path, page, zoom, theme and overview mode, so a reload or a session restart
+reopens the same view. A block watches its file and re-renders when the bytes change.
+
+### Several pages at once
+
+Press `o` (or the dock's **list** button) to switch the block to a contact sheet: every page is
+drawn at about 30 Tern cells wide, with its name and design size underneath. Click a page to
+open it at full size; `o` returns to the single page, and `[` `]` or the page buttons also leave
+the sheet on the page they reach. The sheet keeps the normal renderer, so icons, image fills and
+tokens stay in place.
+
+Tern's `tern.canvas` (`cx.canvas`) is **not** used for the overview: canvas views reject `image`
+nodes, so icons, screenshots and image fills would disappear. The block writes one combined
+stylesheet (one scope per page) to `<plugin data>/sheets/ax-<sha256>-grid.css`.
 
 ## How it works
 
@@ -69,7 +83,7 @@ window.luau        window half: installs the CSS sheet, commands, .ax route
 lib/load.luau      read → JSON → validate → expand
 lib/validate.luau  lenient structural checks (diagnostics, not failures)
 lib/expand.luau    symbol expansion and $param/$mock/$bind resolution
-lib/session.luau   preview state: page, zoom ladder, theme, picker
+lib/session.luau   preview state: page, zoom ladder, theme, picker, overview
 lib/render.luau    .ax nodes → a render-independent VNode tree with CSS declarations
 lib/css.luau       value helpers and the design's stylesheet (tokens, zoom, classes)
 lib/tern_out.luau  VNode → Tern view nodes (+ image size probing)
@@ -102,6 +116,7 @@ Two details worth knowing:
 - Registered components (`components` declared without a `symbols` body) are dashed placeholders with their name and prop keys — the plugin cannot know an app's React components.
 - Tern gives plugins no page rasterizer, so **Export** is HTML, not PNG; host it or open it in a browser block.
 - `tern.css` sheets do not reach Tern's web tab; there the block shows unstyled frames (the manifest `styles` sheet still applies). The desktop app is the target.
+- The overview draws every page in one block because canvas views reject `image` nodes. A very large design can exceed the window's 4 MiB stylesheet read limit; the 15-page `amuluze.ax` case is about 1.1 MiB.
 - The page is a whole number of cells wide, as Tern's grid is: below one cell (a few px) of
   the pane can stay empty at the right. Tern reports a resize only to a focused window; after
   resizing an unfocused window, press `0` (or focus the window) to refit.
