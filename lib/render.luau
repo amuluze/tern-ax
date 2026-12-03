@@ -102,7 +102,7 @@ local function frameBox(parts: { string }, node: any, parentDir: string): (strin
 	if node.padding ~= nil then
 		table.insert(parts, "padding:" .. (css.padding(node.padding) or "0px"))
 	end
-	local mainIsWidth = parentDir ~= "vertical"
+	local mainIsWidth = parentDir ~= "column"
 	size(parts, "width", node.width, mainIsWidth)
 	size(parts, "height", node.height, not mainIsWidth)
 	if node.justifyContent ~= nil then
@@ -243,7 +243,7 @@ build = function(node: any, parentDir: string, theme: string, ctx: Ctx, path: st
 		if node.textAlign ~= nil then
 			table.insert(parts, "text-align:" .. tostring(node.textAlign))
 		end
-		size(parts, "width", node.width, parentDir ~= "vertical")
+		size(parts, "width", node.width, parentDir ~= "column")
 		if node.height ~= nil and node.height ~= "fill_container" and node.height ~= "fit_content" then
 			table.insert(parts, "height:" .. (css.length(node.height) or "auto") .. ";overflow:hidden")
 		end
@@ -283,8 +283,8 @@ build = function(node: any, parentDir: string, theme: string, ctx: Ctx, path: st
 	end
 
 	if kind == "rect" or kind == "ellipse" then
-		size(parts, "width", node.width, parentDir ~= "vertical")
-		size(parts, "height", node.height, parentDir == "vertical")
+		size(parts, "width", node.width, parentDir ~= "column")
+		size(parts, "height", node.height, parentDir == "column")
 		table.insert(parts, "flex-shrink:0")
 		paint(parts, node.fill)
 		local border = css.border(node.stroke, node.strokeWidth)
@@ -337,8 +337,8 @@ build = function(node: any, parentDir: string, theme: string, ctx: Ctx, path: st
 		if node.cornerRadius ~= nil then
 			table.insert(parts, "border-radius:" .. (css.radius(node.cornerRadius) or "0px"))
 		end
-		size(parts, "width", node.width, parentDir ~= "vertical")
-		size(parts, "height", node.height, parentDir == "vertical")
+		size(parts, "width", node.width, parentDir ~= "column")
+		size(parts, "height", node.height, parentDir == "column")
 		local v = image(id, { asset = tostring(node.asset or ""), fit = fitOf(node.mode), w = w, h = h }, parts, tostring(node.asset))
 		v.theme = node.theme
 		return v

@@ -140,6 +140,31 @@ function M.run(read: (path: string) -> string?, log: (line: string) -> ()): Resu
 	has(box.css, "right:calc(12 * var(--ax-u))", "overlay right offset scales")
 	has(box.css, "top:calc(12 * var(--ax-u))", "overlay top offset scales")
 
+	-- fill_container on each axis: grown on the parent's main axis, stretched across it.
+	local synthetic = {
+		index = 1, id = "t", name = "t", group = "", state = {},
+		width = 400, height = 300, background = nil, layout = "vertical",
+		gap = nil, padding = nil, nodes = 5,
+		tree = {
+			{ id = "col", kind = "frame", layout = "vertical", alignItems = "center", width = 380, children = {
+				{ id = "col-w", kind = "frame", width = "fill_container", height = 40 },
+				{ id = "col-h", kind = "frame", width = 40, height = "fill_container" },
+			} },
+			{ id = "row", kind = "frame", layout = "horizontal", width = 380, children = {
+				{ id = "row-w", kind = "frame", width = "fill_container", height = 40 },
+				{ id = "row-h", kind = "frame", width = 40, height = "fill_container" },
+			} },
+		},
+	}
+	local synth = render.page(synthetic, { tokens = nil, icon = function(): string? return nil end, theme = "light", diag = {}, path = "/synthetic" })
+	local col = synth.children[1]
+	has(col.children[1].css, "align-self:stretch", "column child width fill stretches")
+	ok(not string.find(col.children[1].css, "flex:1 1 0%", 1, true), "column child width fill does not grow on height")
+	has(col.children[2].css, "flex:1 1 0%", "column child height fill grows")
+	local synthRow = synth.children[2]
+	has(synthRow.children[1].css, "flex:1 1 0%", "row child width fill grows")
+	has(synthRow.children[2].css, "align-self:stretch", "row child height fill stretches")
+
 	-- serializers ---------------------------------------------------------------------------
 	-- Mirrors tern.ui's wire nodes ({k, p, c}) so the serializer's output can be asserted.
 	local function fakeUi(): any
@@ -188,6 +213,7 @@ function M.run(read: (path: string) -> string?, log: (line: string) -> ()): Resu
 		has(html, "<!doctype html>", "html doctype")
 		has(html, 'class="ax-page ax-' .. empty.hash .. '-p1"', "html root class")
 		has(html, "<style>", "html has a style block")
+		has(html, "box-sizing:border-box", "html reset uses border-box")
 		has(html, "--ax-s:480px", "html sets the page unit explicitly")
 		has(html, "暂无订单", "html carries the headline text")
 	end

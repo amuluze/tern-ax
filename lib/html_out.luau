@@ -86,7 +86,7 @@ function M.page(root: VNode, opts: Opts): string
 	local bg = opts.background or "transparent"
 	return "<!doctype html><html><head><meta charset=\"utf-8\"><style>"
 		.. css.sheetText(sheet, opts.tokens, { pageW = opts.pageW })
-		.. "html,body{margin:0;padding:0;background:" .. bg .. "}</style></head><body><div class=\""
+		.. "*,*::before,*::after{box-sizing:border-box}html,body{margin:0;padding:0;background:" .. bg .. "}</style></head><body><div class=\""
 		.. table.concat(classes, " ")
 		.. "\" style=\"--ax-s:"
 		.. css.nfmt(opts.pageW * opts.zoom)
