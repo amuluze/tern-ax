@@ -34,7 +34,7 @@ end
 
 function M.scaled(n: number): string
 	if n == 0 then
-		return "0"
+		return "0px"
 	end
 	return "calc(" .. M.nfmt(n) .. " * var(--ax-u))"
 end

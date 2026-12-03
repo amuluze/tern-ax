@@ -78,6 +78,8 @@ function M.run(read: (path: string) -> string?, log: (line: string) -> ()): Resu
 	ok(css.sheetClass(sheet, "padding:8px") ~= "ax-deadbeef-c1", "distinct declarations")
 	has(sheet.rules[1], ".ax-deadbeef-c1{padding:4px}", "class rule shape")
 	eq(css.length(12), "calc(12 * var(--ax-u))", "length scales through the unit")
+	eq(css.scaled(0), "0px", "zero lengths keep a unit for calc()")
+	eq(css.length(0), "0px", "zero number lengths keep a unit")
 	eq(css.length("$gap"), "var(--t-gap)", "length token")
 	eq(css.length("50%"), "50%", "length literal")
 	eq(css.paint("$accent"), "var(--t-accent)", "paint token")
