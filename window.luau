@@ -6,6 +6,7 @@ local POLL_MS = 1200
 local MAX_SHEET = 4 * 1024 * 1024
 local WATCH_MS = 1600
 local MAX_DESIGN = 8 * 1024 * 1024
+local WATCH_FILE = tern.plugin.data .. "/watch"
 
 local installed: string? = nil
 
@@ -97,11 +98,41 @@ tern.on("pane_closed", function(_, cx)
 end)
 
 -- A design is watched by polling its bytes: Tern exposes no arbitrary-file watch API.
--- The last opened (or explicitly watched) design is stored in `ax.watch`.
+-- The path lives in the plugin data directory, not kv: a preview's host half writes
+-- `ax.open` and may race a kv cache, while this file is only touched by the window half.
 local watchRunning = false
 local watchPath: string? = nil
 local watchHash: string? = nil
 local watchCx: any = nil
+
+local function readWatchPath(): string?
+	local ok, text = pcall(tern.fs.read, WATCH_FILE, 4096)
+	if ok and type(text) == "string" then
+		local trimmed = string.match(text, "^%s*(.-)%s*$") or ""
+		if trimmed ~= "" then
+			return trimmed
+		end
+	end
+	-- Migrate the 0.2.2 kv key if it is still there.
+	local legacy = tern.kv.get("ax.watch")
+	if type(legacy) == "string" and legacy ~= "" then
+		pcall(tern.fs.write, WATCH_FILE, legacy .. "\n")
+		return legacy
+	end
+	return nil
+end
+
+local function writeWatchPath(path: string)
+	local ok, err = pcall(tern.fs.write, WATCH_FILE, path .. "\n")
+	if not ok then
+		tern.log.warn("axiom: cannot write the watch path: " .. tostring(err))
+	end
+end
+
+local function clearWatchPath()
+	pcall(tern.fs.remove, WATCH_FILE)
+	pcall(tern.kv.set, "ax.watch", nil)
+end
 
 local function designHash(path: string): string?
 	local ok, text = pcall(tern.fs.read, path, MAX_DESIGN)
@@ -140,8 +171,8 @@ local function watchTick(fresh: any)
 	end
 	local live: any = fresh or watchCx
 	local function step(cx: any)
-		local path = tern.kv.get("ax.watch")
-		if type(path) ~= "string" or path == "" then
+		local path = readWatchPath()
+		if path == nil then
 			watchPath, watchHash = nil, nil
 			return
 		end
@@ -197,7 +228,7 @@ local function absolute(cx: any, text: string): string
 end
 
 local function watchDesign(cx: any, path: string)
-	tern.kv.set("ax.watch", path)
+	writeWatchPath(path)
 	watchPath, watchHash = nil, nil
 end
 
@@ -252,7 +283,7 @@ tern.command({
 	group = "Axiom",
 	icon = "x",
 	run = function(cx)
-		tern.kv.set("ax.watch", nil)
+		clearWatchPath()
 		watchPath, watchHash = nil, nil
 		cx:toast("info", "Axiom: stopped watching")
 	end,

@@ -82,7 +82,8 @@ stylesheet (one scope per page) to `<plugin data>/sheets/ax-<sha256>-grid.css`.
 ### Watching a design
 
 The last design opened — or the path chosen with **Axiom: Watch design…** — is stored in
-`ax.watch`. Every 1.6 s the window half hashes that file and, when it changed and no preview
+the plugin's `watch` file (`<plugin data>/watch`; the older `ax.watch` kv key is migrated on
+first read). Every 1.6 s the window half hashes that file and, when it changed and no preview
 for the path is open, opens one beside the focused pane without stealing focus. An already
 open preview is reloaded by its own block watcher instead. Tern exposes no arbitrary-file
 watch API, so this is a poll; designs up to 8 MiB are read. **Axiom: Stop watching the design**
@@ -130,7 +131,7 @@ Two details worth knowing:
 - Registered components (`components` declared without a `symbols` body) are dashed placeholders with their name and prop keys — the plugin cannot know an app's React components.
 - Tern gives plugins no page rasterizer, so **Export** is HTML, not PNG; host it or open it in a browser block.
 - `tern.css` sheets do not reach Tern's web tab; there the block shows unstyled frames (the manifest `styles` sheet still applies). The desktop app is the target.
-- The design watcher polls (`ax.watch`) every 1.6 s because Tern has no arbitrary-file watch API; files over 8 MiB are ignored. Set it with **Axiom: Watch design…**, clear it with **Axiom: Stop watching the design**.
+- The design watcher polls the plugin's `watch` file every 1.6 s because Tern has no arbitrary-file watch API; files over 8 MiB are ignored. Set it with **Axiom: Watch design…**, clear it with **Axiom: Stop watching the design**.
 - The overview draws every page in one block because canvas views reject `image` nodes. A very large design can exceed the window's 4 MiB stylesheet read limit; the 15-page `amuluze.ax` case is about 1.1 MiB.
 - The page is a whole number of cells wide, as Tern's grid is: below one cell (a few px) of
   the pane can stay empty at the right. Tern reports a resize only to a focused window; after

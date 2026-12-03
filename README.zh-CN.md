@@ -72,7 +72,7 @@ tern plugin link /path/to/tern-ax      # 开发时保持目录热加载
 
 ### 监听设计稿
 
-最近打开的设计稿——或 **Axiom: Watch design…** 指定的路径——保存在 `ax.watch`。窗口半每 1.6 秒读取并计算一次哈希；文件变化且该路径没有打开的预览时，自动在聚焦窗格旁打开一个预览，且不抢焦点。已有预览则由块自己的 watcher 重载。Tern 没有任意文件 watch API，所以这里是轮询；最大读取 8 MiB。**Axiom: Stop watching the design** 会清空监听。
+最近打开的设计稿——或 **Axiom: Watch design…** 指定的路径——保存在插件的 `watch` 文件（`<插件数据目录>/watch`；旧的 `ax.watch` kv 键会在首次读取时迁移）。窗口半每 1.6 秒读取并计算一次哈希；文件变化且该路径没有打开的预览时，自动在聚焦窗格旁打开一个预览，且不抢焦点。已有预览则由块自己的 watcher 重载。Tern 没有任意文件 watch API，所以这里是轮询；最大读取 8 MiB。**Axiom: Stop watching the design** 会清空监听。
 
 ## 实现要点
 
@@ -113,7 +113,7 @@ tests/spec.luau      测试集（用命令面板命令运行）
 - 注册表组件（`components` 里没有 `symbols` body 的声明）只能画成虚线占位框——插件无法得知应用的 React 组件。
 - Tern 没有向插件开放页面栅格化，所以**导出**是 HTML 而不是 PNG；可在浏览器块里打开或自行托管。
 - `tern.css` 样式表不会进入 Tern 的 Web 客户端标签页；在那里块显示为无样式框（manifest 的 `styles` 仍然生效）。目标是桌面应用。
-- 设计稿监听（`ax.watch`）每 1.6 秒轮询一次，因为 Tern 没有任意文件 watch API；超过 8 MiB 的文件会被忽略。用 **Axiom: Watch design…** 设置，用 **Axiom: Stop watching the design** 清除。
+- 设计稿监听（插件 `watch` 文件）每 1.6 秒轮询一次，因为 Tern 没有任意文件 watch API；超过 8 MiB 的文件会被忽略。用 **Axiom: Watch design…** 设置，用 **Axiom: Stop watching the design** 清除。
 - 总览必须在单个块里绘制所有页，因为 canvas 视图拒绝 `image` 节点。设计稿特别大时可能超过窗口 4 MiB 的样式表读取上限；15 页的 `amuluze.ax` 约 1.1 MiB。
 - 页宽是整数个单元格（与 Tern 的网格一致），右侧可能留下不足一个单元格（几 px）的空隙。
   Tern 只向**聚焦**的窗口发送 resize；在未聚焦的窗口里缩放后按 `0`（或聚焦窗口）重新适配。
