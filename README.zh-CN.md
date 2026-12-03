@@ -32,6 +32,8 @@ tern plugin link /path/to/tern-ax      # 开发时保持目录热加载
 - 命令面板 → **新建 AX Preview 块**（空态，再打开文件），或
 - 文件面板里任意 `*.ax` 文件的 **打开方式 › AX Preview**。
 
+最近打开的设计稿会自动进入监听。**Axiom: Watch design…** 可只监听不打开，**Axiom: Stop watching the design** 清空监听。
+
 | 按键 | 作用 |
 | --- | --- |
 | `d` | 亮 / 暗 |
@@ -51,6 +53,8 @@ tern plugin link /path/to/tern-ax      # 开发时保持目录热加载
 | 命令 | 作用 |
 | --- | --- |
 | Open design… | 询问 `.ax` 路径，在聚焦窗格旁打开预览 |
+| Watch design… | 监听 `.ax` 路径，文件变化时自动打开预览 |
+| Stop watching the design | 清空 `ax.watch` |
 | Rebuild preview stylesheets | 重新读取每个打开页的样式表并重装 |
 | Run module tests | 在本窗口运行纯逻辑测试并用 toast 报告结果 |
 | Copy the installed stylesheet to tern.kv (debugging) | 把窗口已安装的 CSS 存进 `ax.debug.sheet` |
@@ -66,12 +70,16 @@ tern plugin link /path/to/tern-ax      # 开发时保持目录热加载
 
 这里**没有**使用 Tern 的 `tern.canvas`（`cx.canvas`）：canvas 视图拒绝 `image` 节点，图标、截图和图片填充会全部消失。块把所有页的样式表合成一份（每页一个 scope）写到 `<插件数据目录>/sheets/ax-<sha256>-grid.css`。
 
+### 监听设计稿
+
+最近打开的设计稿——或 **Axiom: Watch design…** 指定的路径——保存在 `ax.watch`。窗口半每 1.6 秒读取并计算一次哈希；文件变化且该路径没有打开的预览时，自动在聚焦窗格旁打开一个预览，且不抢焦点。已有预览则由块自己的 watcher 重载。Tern 没有任意文件 watch API，所以这里是轮询；最大读取 8 MiB。**Axiom: Stop watching the design** 会清空监听。
+
 ## 实现要点
 
 ```
 plugin.toml        manifest：一个块 `ax.preview`、一个样式表
 host.luau          块：状态、view、按键、事件、文件监听、kv 交接
-window.luau        窗口半：安装 CSS 表、命令、.ax 路由
+window.luau        窗口半：安装 CSS 表、监听设计稿、命令、.ax 路由
 lib/load.luau      读取 → JSON → 校验 → 展开
 lib/validate.luau  宽松结构检查（只产诊断，不阻断）
 lib/expand.luau    symbol 展开与 $param/$mock/$bind 解析
@@ -105,6 +113,7 @@ tests/spec.luau      测试集（用命令面板命令运行）
 - 注册表组件（`components` 里没有 `symbols` body 的声明）只能画成虚线占位框——插件无法得知应用的 React 组件。
 - Tern 没有向插件开放页面栅格化，所以**导出**是 HTML 而不是 PNG；可在浏览器块里打开或自行托管。
 - `tern.css` 样式表不会进入 Tern 的 Web 客户端标签页；在那里块显示为无样式框（manifest 的 `styles` 仍然生效）。目标是桌面应用。
+- 设计稿监听（`ax.watch`）每 1.6 秒轮询一次，因为 Tern 没有任意文件 watch API；超过 8 MiB 的文件会被忽略。用 **Axiom: Watch design…** 设置，用 **Axiom: Stop watching the design** 清除。
 - 总览必须在单个块里绘制所有页，因为 canvas 视图拒绝 `image` 节点。设计稿特别大时可能超过窗口 4 MiB 的样式表读取上限；15 页的 `amuluze.ax` 约 1.1 MiB。
 - 页宽是整数个单元格（与 Tern 的网格一致），右侧可能留下不足一个单元格（几 px）的空隙。
   Tern 只向**聚焦**的窗口发送 resize；在未聚焦的窗口里缩放后按 `0`（或聚焦窗口）重新适配。

@@ -4,6 +4,8 @@
 
 local POLL_MS = 1200
 local MAX_SHEET = 4 * 1024 * 1024
+local WATCH_MS = 1600
+local MAX_DESIGN = 8 * 1024 * 1024
 
 local installed: string? = nil
 
@@ -59,13 +61,18 @@ local function startPolling(cx: any)
 	running = tern.timer(POLL_MS, tick)
 end
 
+local startWatch: any = nil
+
 tern.on("window_start", function(cx)
 	startPolling(cx)
 	install(cx)
+	if startWatch then
+		(startWatch :: any)(cx)
+	end
 end)
 
 -- A reload builds this half from scratch without a window_start: install right after it
--- and restart the poll (idempotent when window_start already ran).
+-- and restart the polls (idempotent when window_start already ran).
 tern.timer(80, function(fresh: any)
 	if not fresh then
 		return
@@ -73,6 +80,9 @@ tern.timer(80, function(fresh: any)
 	local done, err = pcall(function()
 		startPolling(fresh)
 		install(fresh)
+		if startWatch then
+			(startWatch :: any)(fresh)
+		end
 	end)
 	if not done then
 		tern.log.warn("axiom: first install failed: " .. tostring(err))
@@ -86,9 +96,115 @@ tern.on("pane_closed", function(_, cx)
 	install(cx)
 end)
 
--- Every .ax a file open reaches shows in a preview beside it.
-tern.route.open(function(req, _)
+-- A design is watched by polling its bytes: Tern exposes no arbitrary-file watch API.
+-- The last opened (or explicitly watched) design is stored in `ax.watch`.
+local watchRunning = false
+local watchPath: string? = nil
+local watchHash: string? = nil
+local watchCx: any = nil
+
+local function designHash(path: string): string?
+	local ok, text = pcall(tern.fs.read, path, MAX_DESIGN)
+	if not ok or type(text) ~= "string" then
+		return nil
+	end
+	local hashed, hash = pcall(tern.sha256, text)
+	if hashed and type(hash) == "string" then
+		return hash
+	end
+	return nil
+end
+
+local function isOpen(cx: any, path: string): boolean
+	local open = tern.kv.get("ax.open")
+	if type(open) ~= "table" then
+		return false
+	end
+	for pane, info in open do
+		if type(info) == "table" and info.path == path then
+			local id = tonumber(pane) or pane
+			local ok, found = pcall(function()
+				return cx.session:pane(id)
+			end)
+			if ok and found ~= nil then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+local function watchTick(fresh: any)
+	if not watchRunning then
+		return
+	end
+	local live: any = fresh or watchCx
+	local function step(cx: any)
+		local path = tern.kv.get("ax.watch")
+		if type(path) ~= "string" or path == "" then
+			watchPath, watchHash = nil, nil
+			return
+		end
+		if path ~= watchPath then
+			watchPath, watchHash = path, designHash(path)
+			return
+		end
+		local hash = designHash(path)
+		if hash == nil then
+			return
+		end
+		if watchHash == nil then
+			watchHash = hash
+			return
+		end
+		if hash == watchHash then
+			return
+		end
+		watchHash = hash
+		if isOpen(cx, path) then
+			return
+		end
+		local pane = cx:new_block("ax.preview", { path }, "beside", { focus = false })
+		if pane then
+			cx:toast("info", "Axiom: opened " .. path)
+		else
+			cx:toast("error", "Axiom: cannot open " .. path)
+		end
+	end
+	local ok, err = pcall(step, live)
+	if not ok then
+		tern.log.warn("axiom: design watch failed: " .. tostring(err))
+	end
+	tern.timer(WATCH_MS, watchTick)
+end
+
+startWatch = function(cx: any)
+	if watchRunning then
+		return
+	end
+	watchCx = cx
+	watchRunning = true
+	tern.timer(WATCH_MS, watchTick)
+end
+
+local function absolute(cx: any, text: string): string
+	if string.sub(text, 1, 1) == "/" then
+		return text
+	end
+	local pane: any = cx.session:pane("@focused")
+	local cwd: string = if pane and pane.cwd then tostring(pane.cwd) else ""
+	return if cwd ~= "" then cwd .. "/" .. text else text
+end
+
+local function watchDesign(cx: any, path: string)
+	tern.kv.set("ax.watch", path)
+	watchPath, watchHash = nil, nil
+end
+
+-- Every .ax a file open reaches shows in a preview beside it, and becomes the watched design.
+tern.route.open(function(req, cx)
 	if string.match(req.path, "%.ax$") then
+		watchDesign(cx, tostring(req.path))
 		return { block = "ax.preview", args = { tostring(req.path) } } :: any
 	end
 	return nil
@@ -105,16 +221,40 @@ tern.command({
 				return
 			end
 			local live: any = cx2 or cx
-			local target: string = tostring(text)
-			if string.sub(target, 1, 1) ~= "/" then
-				local pane: any = live.session:pane("@focused")
-				local cwd: string = if pane and pane.cwd then tostring(pane.cwd) else ""
-				if cwd ~= "" then
-					target = cwd .. "/" .. target
-				end
-			end
+			local target = absolute(live, tostring(text))
+			watchDesign(live, target)
 			live:new_block("ax.preview", { target }, "beside")
 		end)
+	end,
+})
+
+tern.command({
+	id = "watch",
+	title = "Axiom: Watch design…",
+	group = "Axiom",
+	icon = "eye",
+	run = function(cx)
+		cx:prompt({ placeholder = "Path to a .ax design to watch", icon = "file" }):next(function(text: string?, _: string?, cx2: any)
+			if not text or text == "" then
+				return
+			end
+			local live: any = cx2 or cx
+			local target = absolute(live, tostring(text))
+			watchDesign(live, target)
+			live:toast("info", "Axiom: watching " .. target)
+		end)
+	end,
+})
+
+tern.command({
+	id = "unwatch",
+	title = "Axiom: Stop watching the design",
+	group = "Axiom",
+	icon = "x",
+	run = function(cx)
+		tern.kv.set("ax.watch", nil)
+		watchPath, watchHash = nil, nil
+		cx:toast("info", "Axiom: stopped watching")
 	end,
 })
 
