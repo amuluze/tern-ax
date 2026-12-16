@@ -28,6 +28,8 @@ tern plugin link /path/to/tern-ax      # keep the folder live while developing
 
 Open a preview:
 
+- `⌃⌥A`, or the **AX** segment of the status bar's Plugin segments widget → the design panel
+  lists the `.ax` designs under the focused pane's folder; pick one to open it, or
 - Palette → **Axiom: Open design…** (asks for a path), or
 - Palette → **New AX Preview block** (empty state, then open a file), or
 - The Files pane's **Open with › AX Preview** for any `*.ax` file.
@@ -53,6 +55,7 @@ Palette commands (group **Axiom**):
 
 | Command | Does |
 | --- | --- |
+| Open the design panel | Opens the panel of `.ax` designs under the focused pane's folder (`⌃⌥A`) |
 | Open design… | Asks for a `.ax` path and opens a preview beside the focused pane |
 | Watch design… | Polls a `.ax` path and opens a preview when it changes |
 | Stop watching the design | Clears `ax.watch` |
@@ -79,6 +82,19 @@ Tern's `tern.canvas` (`cx.canvas`) is **not** used for the overview: canvas view
 nodes, so icons, screenshots and image fills would disappear. The block writes one combined
 stylesheet (one scope per page) to `<plugin data>/sheets/ax-<sha256>-grid.css`.
 
+### The design panel
+
+`⌃⌥A`, the **AX** status segment or **Axiom: Open the design panel** opens a panel listing every
+`.ax` design under the focused pane's folder, sorted by path. `↑` `↓` move, `↵` or a double-click
+opens the chosen design (it goes through the window's `.ax` route, so it also becomes the watched
+design), `r` rescans. A panel already open in the focused pane's tab is focused instead of opened
+again; another tab gets its own.
+
+The walk is bounded so the block's init stays inside its budget: at most 8 directory levels,
+400 directories and 500 designs; dot-folders and `node_modules`, `target`, `dist`, `build`,
+`vendor` are skipped. When a bound cuts the walk short, the panel says so. A folder without
+designs shows an empty state; a design outside the folder is opened with **Axiom: Open design…**.
+
 ### Watching a design
 
 The last design opened — or the path chosen with **Axiom: Watch design…** — is stored in
@@ -92,13 +108,14 @@ clears the path.
 ## How it works
 
 ```
-plugin.toml        manifest: one block `ax.preview`, one stylesheet
-host.luau          block: state, view, keys, events, file watcher, kv hand-off
+plugin.toml        manifest: blocks `ax.preview` and `ax.designs`, one stylesheet
+host.luau          blocks: state, view, keys, events, file watcher, kv hand-off
 window.luau        window half: installs the CSS sheet, watches the design, commands, .ax route
 lib/load.luau      read → JSON → validate → expand
 lib/validate.luau  lenient structural checks (diagnostics, not failures)
 lib/expand.luau    symbol expansion and $param/$mock/$bind resolution
 lib/session.luau   preview state: page, zoom ladder, theme, picker, overview
+lib/scan.luau      the design panel's bounded walk for .ax files
 lib/render.luau    .ax nodes → a render-independent VNode tree with CSS declarations
 lib/css.luau       value helpers and the design's stylesheet (tokens, zoom, classes)
 lib/tern_out.luau  VNode → Tern view nodes (+ image size probing)

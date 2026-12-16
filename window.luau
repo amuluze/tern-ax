@@ -8,6 +8,9 @@ local WATCH_MS = 1600
 local MAX_DESIGN = 8 * 1024 * 1024
 local WATCH_FILE = tern.plugin.data .. "/watch"
 
+local PANEL = "ax.designs"
+local PANEL_CMD = "plugin.ax.panel"
+
 local installed: string? = nil
 
 local function readSheet(rel: string): string
@@ -239,6 +242,40 @@ tern.route.open(function(req, cx)
 		return { block = "ax.preview", args = { tostring(req.path) } } :: any
 	end
 	return nil
+end)
+
+-- Opens the design panel, or focuses the one already showing in the focused pane's tab; the panel
+-- lists the .ax designs under the focused pane's folder, so another tab gets its own.
+local function openPanel(cx: any)
+	local focused: any = cx.session:pane("@focused")
+	local tab: number? = if focused then focused.tab else nil
+	if tab ~= nil then
+		for _, pane in cx.session:panes() do
+			if pane.block == PANEL and pane.tab == tab and not pane.error then
+				cx.layout:focus(pane.pane)
+				return
+			end
+		end
+	end
+	local cwd: string = if focused and focused.cwd then tostring(focused.cwd) else ""
+	local args: { string } = if cwd ~= "" then { cwd } else {}
+	if not cx:new_block(PANEL, args, "beside") then
+		cx:toast("error", "Axiom: cannot open the design panel", "This Tern host does not have the plugin.")
+	end
+end
+
+tern.command({
+	id = "panel",
+	title = "Axiom: Open the design panel",
+	group = "Axiom",
+	icon = "palette",
+	keys = { "ctrl+alt+a" },
+	run = openPanel,
+})
+
+-- Status-line segment: a click runs the panel command.
+tern.chrome.status(function(_pane)
+	return { { text = "AX", icon = "palette", tone = "muted", command = PANEL_CMD } }
 end)
 
 tern.command({

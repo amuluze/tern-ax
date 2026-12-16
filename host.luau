@@ -7,6 +7,7 @@ local html_out = require("./lib/html_out")
 local icons = require("./lib/icons")
 local load = require("./lib/load")
 local render = require("./lib/render")
+local scan = require("./lib/scan")
 local session = require("./lib/session")
 
 load.setHash(tern.sha256)
@@ -356,5 +357,155 @@ tern.block.define("preview", {
 			return false
 		end
 		return true
+	end,
+})
+
+-- The design panel: every .ax under the folder it was opened for, chosen with ↑↓ and opened with ↵ or a
+-- double-click. Opening goes through the window's `route.open`, so the window half claims it like any
+-- other .ax open (and makes it the watched design).
+type Panel = {
+	root: string,
+	files: { scan.Entry },
+	truncated: boolean,
+	cursor: number, -- 1-based index into `files`
+}
+
+local PANEL_COLS = {
+	{ id = "name", head = "Design", grow = 1, truncate = "end" },
+	{ id = "rel", head = "Path", grow = 2, truncate = "start", mono = true },
+}
+
+local function listDir(path: string): { string }?
+	local ok, names = pcall(tern.fs.list, path)
+	return if ok and type(names) == "table" then names else nil
+end
+
+-- `tern.fs` resolves a relative path against the plugin dir, and `route.open` wants an absolute one:
+-- a root that is neither is not scanned.
+local function isAbsolute(path: string): boolean
+	return string.sub(path, 1, 1) == "/" or string.match(path, "^%a:[/\\]") ~= nil
+end
+
+-- `table.insert` is ambiguous for the untyped `tern.ui` nodes under `--!strict`.
+local function push(list: { any }, node: any)
+	list[#list + 1] = node
+end
+
+local function rescan(state: Panel)
+	state.files = {}
+	state.truncated = false
+	if not isAbsolute(state.root) then
+		return
+	end
+	local res = scan.scan(state.root, listDir)
+	state.files = res.files
+	state.truncated = res.truncated
+	if state.cursor > #state.files then
+		state.cursor = math.max(1, #state.files)
+	end
+end
+
+tern.block.define("designs", {
+	init = function(cx: any, args: { string }, saved: any)
+		local root = if type(args) == "table" and #args > 0 then tostring(args[1]) else ""
+		if root == "" and type(saved) == "table" and type(saved.root) == "string" then
+			root = saved.root
+		end
+		if root == "" and type(cx.cwd) == "string" then
+			root = cx.cwd
+		end
+		local state: Panel = { root = root, files = {}, truncated = false, cursor = 1 }
+		if type(saved) == "table" and type(saved.cursor) == "number" then
+			state.cursor = math.max(1, math.floor(saved.cursor))
+		end
+		rescan(state)
+		return state
+	end,
+
+	view = function(state: Panel, _cx: any)
+		local ui = tern.ui
+		local head: { any } = { ui.span("AX designs", "strong") }
+		if isAbsolute(state.root) then
+			push(head, ui.span(" · " .. state.root, "muted"))
+		end
+		local body: { any } = {}
+		if not isAbsolute(state.root) then
+			push(body, ui.text({ ui.span("No folder to scan: focus a pane in the project and open the panel again.", "muted") }))
+		elseif #state.files == 0 then
+			push(body, ui.text({ ui.span("No .ax design under this folder.", "muted") }))
+		else
+			local rows: { any } = {}
+			for i, entry in state.files do
+				rows[i] = { id = tostring(i), cells = { { ui.span(entry.name, "strong") }, { ui.span(entry.rel, "muted") } } }
+			end
+			push(body, ui.table(PANEL_COLS, rows, {
+				selectable = true,
+				selected = tostring(state.cursor),
+				empty = { ui.span("No .ax design under this folder.", "muted") },
+			}))
+			if state.truncated then
+				push(body, ui.text({ ui.span("Showing the first " .. tostring(#state.files) .. " designs; the folder has more.", "warning") }))
+			end
+		end
+		return {
+			main = ui.col({ ui.card(head, body, { icon = "palette" }) }),
+			dock = ui.col({
+				ui.text({
+					ui.span("↑↓", "key"),
+					ui.span(" select  ", "muted"),
+					ui.span("↵", "key"),
+					ui.span(" open  ", "muted"),
+					ui.span("r", "key"),
+					ui.span(" rescan", "muted"),
+				}),
+			}),
+		}
+	end,
+
+	title = function(state: Panel): string?
+		return if #state.files > 0 then "AX Designs · " .. tostring(#state.files) else "AX Designs"
+	end,
+
+	event = function(state: Panel, ev: any, cx: any)
+		local index = tonumber(ev.item)
+		if index == nil or state.files[index] == nil then
+			return
+		end
+		if ev.ev == "select" then
+			state.cursor = index
+		elseif ev.ev == "activate" then
+			state.cursor = index
+			cx:open(state.files[index].path)
+		end
+	end,
+
+	key = function(state: Panel, key: any, cx: any)
+		local name = key.name
+		if name == "up" then
+			if state.cursor <= 1 then
+				return false
+			end
+			state.cursor -= 1
+		elseif name == "down" then
+			if state.cursor >= #state.files then
+				return false
+			end
+			state.cursor += 1
+		elseif name == "enter" then
+			local entry = state.files[state.cursor]
+			if entry == nil then
+				return false
+			end
+			cx:open(entry.path)
+		elseif name == "r" and not key.ctrl and not key.alt and not key.meta then
+			rescan(state)
+		else
+			return false
+		end
+		return true
+	end,
+
+	save = function(state: Panel)
+		return { root = state.root, cursor = state.cursor }
 	end,
 })

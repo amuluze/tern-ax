@@ -6,6 +6,7 @@ local json = require("../lib/json")
 local load = require("../lib/load")
 local css = require("../lib/css")
 local render = require("../lib/render")
+local scan = require("../lib/scan")
 local session = require("../lib/session")
 local tern_out = require("../lib/tern_out")
 local html_out = require("../lib/html_out")
@@ -119,20 +120,20 @@ function M.run(read: (path: string) -> string?, log: (line: string) -> ()): Resu
 	eq(root.kind, "el", "page vnode is an element")
 	has(root.css, "width:calc(960 * var(--ax-u))", "page box width scales")
 	has(root.css, "overflow:hidden", "page box clips")
-	local found = false
-	local function scan(node: any)
+	local hasBinding = false
+	local function walk(node: any)
 		if type(node) ~= "table" then
 			return
 		end
 		if node.text == "{user.name}" then
-			found = true
+			hasBinding = true
 		end
 		for _, child in node.children or {} do
-			scan(child)
+			walk(child)
 		end
 	end
-	scan(root)
-	ok(found, "binding rendered as a placeholder")
+	walk(root)
+	ok(hasBinding, "binding rendered as a placeholder")
 	local overlay = root.children[7]
 	has(overlay.css, "display:contents", "overlay wrapper is display:contents")
 	local box = overlay.children[1]
@@ -309,6 +310,47 @@ function M.run(read: (path: string) -> string?, log: (line: string) -> ()): Resu
 	eq(st.overlay, nil, "overlay closed")
 
 	ok(not session.reload(st, read), "unchanged file does not reload")
+
+	-- scan --------------------------------------------------------------------------------------
+	local tree: { [string]: { string } } = {
+		["/r"] = { "b.ax", "a.ax", "notes.md", "sub", ".hidden", "node_modules", "loop" },
+		["/r/sub"] = { "c.ax", "deep" },
+		["/r/sub/deep"] = { "d.AX" },
+		["/r/.hidden"] = { "hidden.ax" },
+		["/r/node_modules"] = { "vendored.ax" },
+	}
+	local function listTree(path: string): { string }?
+		if string.match(path, "/loop$") then
+			return { "loop" } -- a directory that links back to itself
+		end
+		return tree[path]
+	end
+	local designs = scan.scan("/r", listTree)
+	eq(#designs.files, 4, "scan finds every design outside hidden and vendored folders")
+	eq(designs.files[1].rel, "a.ax", "scan sorts by path")
+	eq(designs.files[2].rel, "b.ax", "scan sorts siblings")
+	eq(designs.files[3].path, "/r/sub/c.ax", "scan builds absolute paths")
+	eq(designs.files[4].rel, "sub/deep/d.AX", "scan matches the extension case-insensitively")
+	ok(not designs.truncated, "scan of a small tree is not truncated")
+
+	local bounded = scan.scan("/r", listTree, { maxDepth = 2 })
+	eq(bounded.dirs, 5, "scan lists only readable directories, up to the depth bound")
+	eq(#bounded.files, 4, "the depth bound ends the self-linking walk")
+
+	local shallow = scan.scan("/r", listTree, { maxDepth = 1 })
+	eq(#shallow.files, 3, "maxDepth stops the walk below the bound")
+	eq(shallow.files[3].rel, "sub/c.ax", "maxDepth keeps the designs at the bound")
+
+	local capped = scan.scan("/r", listTree, { maxFiles = 2 })
+	eq(#capped.files, 2, "maxFiles keeps the bound")
+	ok(capped.truncated, "maxFiles reports the tree as truncated")
+
+	local fewDirs = scan.scan("/r", listTree, { maxDirs = 2 })
+	eq(fewDirs.dirs, 2, "maxDirs lists the bound")
+	ok(fewDirs.truncated, "maxDirs reports the tree as truncated")
+
+	eq(#scan.scan("/missing", listTree).files, 0, "an unreadable root yields no designs")
+	ok(not scan.scan("/missing", listTree).truncated, "an unreadable root is not truncated")
 
 	log(string.format("axiom tests: %d passed, %d failed", passed, failed))
 	return { passed = passed, failed = failed }

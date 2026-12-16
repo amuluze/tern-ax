@@ -28,6 +28,8 @@ tern plugin link /path/to/tern-ax      # 开发时保持目录热加载
 
 打开预览：
 
+- `⌃⌥A`，或状态栏“插件区段”里的 **AX** 区段 → 设计稿面板列出聚焦窗格目录下的 `.ax`
+  设计稿，选中即可打开；或
 - 命令面板 → **Axiom: Open design…**（输入路径），或
 - 命令面板 → **新建 AX Preview 块**（空态，再打开文件），或
 - 文件面板里任意 `*.ax` 文件的 **打开方式 › AX Preview**。
@@ -52,6 +54,7 @@ tern plugin link /path/to/tern-ax      # 开发时保持目录热加载
 
 | 命令 | 作用 |
 | --- | --- |
+| Open the design panel | 打开聚焦窗格目录下的 `.ax` 设计稿面板（`⌃⌥A`） |
 | Open design… | 询问 `.ax` 路径，在聚焦窗格旁打开预览 |
 | Watch design… | 监听 `.ax` 路径，文件变化时自动打开预览 |
 | Stop watching the design | 清空 `ax.watch` |
@@ -70,6 +73,17 @@ tern plugin link /path/to/tern-ax      # 开发时保持目录热加载
 
 这里**没有**使用 Tern 的 `tern.canvas`（`cx.canvas`）：canvas 视图拒绝 `image` 节点，图标、截图和图片填充会全部消失。块把所有页的样式表合成一份（每页一个 scope）写到 `<插件数据目录>/sheets/ax-<sha256>-grid.css`。
 
+### 设计稿面板
+
+`⌃⌥A`、状态栏 **AX** 区段或 **Axiom: Open the design panel** 打开面板，列出聚焦窗格目录下
+所有 `.ax` 设计稿（按路径排序）。`↑` `↓` 选择，`↵` 或双击打开选中的设计稿（走窗口的 `.ax`
+路由，因此同时成为监听的设计稿），`r` 重新扫描。聚焦窗格所在标签页已有面板时只聚焦它，
+不重复打开；另一个标签页会得到自己的面板。
+
+遍历有上限，保证块的初始化不超预算：最多 8 层目录、400 个目录、500 个设计稿；跳过点开头的
+目录以及 `node_modules`、`target`、`dist`、`build`、`vendor`。被上限截断时面板会说明。目录
+里没有设计稿时显示空态；目录之外的设计稿用 **Axiom: Open design…** 打开。
+
 ### 监听设计稿
 
 最近打开的设计稿——或 **Axiom: Watch design…** 指定的路径——保存在插件的 `watch` 文件（`<插件数据目录>/watch`；旧的 `ax.watch` kv 键会在首次读取时迁移）。窗口半每 1.6 秒读取并计算一次哈希；文件变化且该路径没有打开的预览时，自动在聚焦窗格旁打开一个预览，且不抢焦点。已有预览则由块自己的 watcher 重载。Tern 没有任意文件 watch API，所以这里是轮询；最大读取 8 MiB。**Axiom: Stop watching the design** 会清空监听。
@@ -77,13 +91,14 @@ tern plugin link /path/to/tern-ax      # 开发时保持目录热加载
 ## 实现要点
 
 ```
-plugin.toml        manifest：一个块 `ax.preview`、一个样式表
+plugin.toml        manifest：块 `ax.preview` 与 `ax.designs`、一个样式表
 host.luau          块：状态、view、按键、事件、文件监听、kv 交接
 window.luau        窗口半：安装 CSS 表、监听设计稿、命令、.ax 路由
 lib/load.luau      读取 → JSON → 校验 → 展开
 lib/validate.luau  宽松结构检查（只产诊断，不阻断）
 lib/expand.luau    symbol 展开与 $param/$mock/$bind 解析
 lib/session.luau   预览状态：页、缩放档位、主题、选择器、总览
+lib/scan.luau      设计稿面板的有界目录遍历
 lib/render.luau    .ax 节点 → 与渲染器无关的 VNode 树（含 CSS 声明）
 lib/css.luau       取值辅助函数与设计稿样式表（token、缩放、类名）
 lib/tern_out.luau  VNode → Tern 视图节点（含图片尺寸探测）
