@@ -79,8 +79,13 @@ the sheet on the page they reach. The sheet keeps the normal renderer, so icons,
 tokens stay in place.
 
 Tern's `tern.canvas` (`cx.canvas`) is **not** used for the overview: canvas views reject `image`
-nodes, so icons, screenshots and image fills would disappear. The block writes one combined
-stylesheet (one scope per page) to `<plugin data>/sheets/ax-<sha256>-grid.css`.
+nodes, so icons, screenshots and image fills would disappear. Every page draws from **one
+design-wide scope** (`ax-<sha256>-grid`): identical declarations share a class id across pages,
+the tokens and the fit ladder are written once, and each page only adds its unit rule (pages
+differ in design width). The 71-page `quoin.ax` overview stylesheet is about 0.3 MiB with ~850
+rules instead of a scope per page (~4 MiB, ~37k rules), which keeps switching to the overview
+fast. Each `ax.open` entry also carries the sheet's revision (`rev`), so the window half only
+re-reads a sheet file when its revision changes.
 
 ### The design panel
 
@@ -152,7 +157,7 @@ Two details worth knowing:
 - Tern gives plugins no page rasterizer, so **Export** is HTML, not PNG; host it or open it in a browser block.
 - `tern.css` sheets do not reach Tern's web tab; there the block shows unstyled frames (the manifest `styles` sheet still applies). The desktop app is the target.
 - The design watcher polls the plugin's `watch` file every 1.6 s because Tern has no arbitrary-file watch API; files over 8 MiB are ignored. Set it with **Axiom: Watch design…**, clear it with **Axiom: Stop watching the design**.
-- The overview draws every page in one block because canvas views reject `image` nodes. A very large design can exceed the window's 4 MiB stylesheet read limit; the 15-page `amuluze.ax` case is about 1.1 MiB.
+- The overview draws every page in one block because canvas views reject `image` nodes. Pages share one scope and the fit ladder is written once, so the 71-page `quoin.ax` case is about 0.3 MiB; a design would need very many distinct class declarations to approach the window's 4 MiB stylesheet read limit.
 - The page is a whole number of cells wide, as Tern's grid is: below one cell (a few px) of
   the pane can stay empty at the right. Tern reports a resize only to a focused window; after
   resizing an unfocused window, press `0` (or focus the window) to refit.

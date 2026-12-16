@@ -263,16 +263,19 @@ function M.run(read: (path: string) -> string?, log: (line: string) -> ()): Resu
 	eq(session.saved(st).grid, true, "overview saved")
 	local restoredGrid = session.new(FIX .. "kitchen-sink.ax", read, { grid = true }, 100)
 	eq(restoredGrid.grid, true, "restored overview")
-	local pages = appview.pagesSheet(sink)
+	local pages = appview.gridSheetText(sink)
 	ok(pages ~= nil, "overview sheet exists")
 	if pages then
-		has(pages, ".ax-page.ax-" .. sink.hash .. "-p1{", "overview sheet has page one")
-		has(pages, ".ax-page.ax-" .. sink.hash .. "-p2{", "overview sheet has page two")
+		has(pages, ".ax-page.ax-" .. sink.hash .. "-grid", "overview sheet has the shared scope root")
+		has(pages, ".ax-page.ax-" .. sink.hash .. "-grid.ax-" .. sink.hash .. "-grid-u1{--ax-u:calc(var(--ax-s) / ", "overview page one has its own unit")
+		has(pages, ".ax-page.ax-" .. sink.hash .. "-grid.ax-s1{", "overview keeps the fit ladder")
+		ok(string.find(pages, "ax-zm", 1, true) == nil, "overview sheet has no zoom rules")
+		ok(string.find(pages, ".ax-" .. sink.hash .. "-p1{", 1, true) == nil, "overview sheet has no per-page scopes")
 	end
 	eq(appview.gridScope(sink), "ax-" .. sink.hash .. "-grid", "overview scope")
 	local gridState = session.new(FIX .. "kitchen-sink.ax", read, { grid = true }, 100)
 	local gridView = appview.build(gridState, iconApi)
-	local sawGrid, cellCount, pageCount = false, 0, 0
+	local sawGrid, cellCount, pageCount, unitCount = false, 0, 0, 0
 	local function walkView(node: any)
 		if type(node) ~= "table" then
 			return
@@ -288,6 +291,9 @@ function M.run(read: (path: string) -> string?, log: (line: string) -> ()): Resu
 			if string.find(class, "ax-page", 1, true) then
 				pageCount += 1
 			end
+			if string.find(class, "-grid-u", 1, true) then
+				unitCount += 1
+			end
 		end
 		for _, child in node.c or {} do
 			walkView(child)
@@ -297,6 +303,7 @@ function M.run(read: (path: string) -> string?, log: (line: string) -> ()): Resu
 	ok(sawGrid, "overview builds the grid container")
 	eq(cellCount, 2, "overview draws one cell per page")
 	eq(pageCount, 2, "overview draws every page")
+	eq(unitCount, 2, "overview pages carry their shared unit classes")
 
 	session.toggleOverlay(st, "picker")
 	eq(st.overlay, "picker", "picker opened")

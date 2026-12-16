@@ -67,7 +67,7 @@ local function publish(state: State)
 	local text: string? = nil
 	local scope = ""
 	if state.grid then
-		text = appview.pagesSheet(state.loaded)
+		text = appview.gridSheetText(state.loaded)
 		scope = appview.gridScope(state.loaded)
 	else
 		text = appview.pageSheet(state.loaded, state.view.page)
@@ -79,6 +79,7 @@ local function publish(state: State)
 		local wrote, err = pcall(tern.fs.write, tern.plugin.data .. "/" .. file, text)
 		if wrote then
 			entry.sheet = file
+			entry.rev = tern.sha256(text)
 		else
 			tern.log.warn("axiom: cannot write the stylesheet: " .. tostring(err))
 		end

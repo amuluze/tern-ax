@@ -12,6 +12,9 @@ local PANEL = "ax.designs"
 local PANEL_CMD = "plugin.ax.panel"
 
 local installed: string? = nil
+-- Per pane: the sheet text of the last install and its revision, so an unchanged sheet is not
+-- re-read on every poll.
+local sheetCache: { [string]: { rev: string, file: string, text: string } } = {}
 
 local function readSheet(rel: string): string
 	local ok, text = pcall(tern.fs.read, tern.plugin.data .. "/" .. rel, MAX_SHEET)
@@ -22,19 +25,37 @@ local function readSheet(rel: string): string
 end
 
 -- Installs the union of the sheets the open previews wrote; the block owns the CSS, so the
--- window only reads files and stays far inside its timer budget.
+-- window only reads files and stays far inside its timer budget. Each entry carries the sheet's
+-- revision: unchanged revisions reuse the cached text instead of reading the file again.
 local function install(cx: any)
 	local open = tern.kv.get("ax.open")
 	local parts: { string } = {}
+	local seen: { [string]: boolean } = {}
 	if type(open) == "table" then
 		for pane, info in open do
 			local id = tonumber(pane) or pane
+			local key = tostring(id)
 			if type(info) == "table" and type(info.sheet) == "string" and cx.session:pane(id) ~= nil then
-				local text = readSheet(info.sheet :: string)
+				seen[key] = true
+				local file: string = info.sheet
+				local rev = if type(info.rev) == "string" then info.rev :: string else ""
+				local cached = sheetCache[key]
+				local text: string
+				if cached and rev ~= "" and cached.rev == rev and cached.file == file then
+					text = cached.text
+				else
+					text = readSheet(file)
+					sheetCache[key] = { rev = rev, file = file, text = text }
+				end
 				if text ~= "" then
 					parts[#parts + 1] = text
 				end
 			end
+		end
+	end
+	for key in sheetCache do
+		if not seen[key] then
+			sheetCache[key] = nil
 		end
 	end
 	local text = table.concat(parts, "\n")

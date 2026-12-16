@@ -71,7 +71,7 @@ tern plugin link /path/to/tern-ax      # 开发时保持目录热加载
 
 按 `o`（或底部工具栏的 **list** 按钮）切换到缩略图总览：每一页按约 30 个 Tern 单元格宽绘制，下方标出页面名与设计尺寸。点任意一页即可全尺寸打开；再按 `o` 回到单页，`[` `]` 或翻页按钮也会离开总览并停在翻到的那一页。总览复用同一套渲染器，图标、图片填充与 token 都保留。
 
-这里**没有**使用 Tern 的 `tern.canvas`（`cx.canvas`）：canvas 视图拒绝 `image` 节点，图标、截图和图片填充会全部消失。块把所有页的样式表合成一份（每页一个 scope）写到 `<插件数据目录>/sheets/ax-<sha256>-grid.css`。
+这里**没有**使用 Tern 的 `tern.canvas`（`cx.canvas`）：canvas 视图拒绝 `image` 节点，图标、截图和图片填充会全部消失。总览的所有页共用**一个设计级 scope**（`ax-<sha256>-grid`）：相同声明在多页之间共用一个 class id，token 与 fit 档位只写一次，每页只多一条自己的 unit 规则（各页设计宽度不同）。71 页的 `quoin.ax` 总览样式表约 0.3 MiB、约 850 条规则，而不是每页一个 scope（约 4 MiB、约 3.7 万条规则），切到总览不再卡顿。`ax.open` 的每条记录还带样式表修订号（`rev`），窗口半只在修订号变化时才重新读取样式表文件。
 
 ### 设计稿面板
 
@@ -131,7 +131,7 @@ tests/spec.luau      测试集（用命令面板命令运行）
 - Tern 没有向插件开放页面栅格化，所以**导出**是 HTML 而不是 PNG；可在浏览器块里打开或自行托管。
 - `tern.css` 样式表不会进入 Tern 的 Web 客户端标签页；在那里块显示为无样式框（manifest 的 `styles` 仍然生效）。目标是桌面应用。
 - 设计稿监听（插件 `watch` 文件）每 1.6 秒轮询一次，因为 Tern 没有任意文件 watch API；超过 8 MiB 的文件会被忽略。用 **Axiom: Watch design…** 设置，用 **Axiom: Stop watching the design** 清除。
-- 总览必须在单个块里绘制所有页，因为 canvas 视图拒绝 `image` 节点。设计稿特别大时可能超过窗口 4 MiB 的样式表读取上限；15 页的 `amuluze.ax` 约 1.1 MiB。
+- 总览必须在单个块里绘制所有页，因为 canvas 视图拒绝 `image` 节点。各页共用一个 scope、fit 档位只写一次，71 页的 `quoin.ax` 约 0.3 MiB；只有互不相同的类声明极多时才会接近窗口 4 MiB 的样式表读取上限。
 - 页宽是整数个单元格（与 Tern 的网格一致），右侧可能留下不足一个单元格（几 px）的空隙。
   Tern 只向**聚焦**的窗口发送 resize；在未聚焦的窗口里缩放后按 `0`（或聚焦窗口）重新适配。
 

@@ -337,6 +337,36 @@ function M.sheetText(sheet: Sheet, tokens: { [string]: any }?, spec: SheetSpec):
 	return table.concat(out, "\n")
 end
 
+-- The overview's sheet: every page shares one design-wide scope, so a declaration used by
+-- several pages is written (and parsed by Tern) once. Pages differ only in their unit rule
+-- (page widths differ); the zoom rules are omitted (the overview never zooms). `widths[i]` is
+-- page i's design width.
+function M.gridSheetText(sheet: Sheet, tokens: { [string]: any }?, widths: { number }): string
+	local light, dark = tokenBlock(tokens)
+	local scope = sheet.scope
+	local root = ".ax-page." .. scope
+	local out: { string } = {}
+	if light ~= "" then
+		table.insert(out, root .. "{" .. light .. "}")
+	end
+	if dark ~= "" then
+		table.insert(out, root .. ".ax-dark{" .. dark .. "}")
+		table.insert(out, "." .. scope .. " .ax-force-dark{" .. dark .. "}")
+		table.insert(out, "." .. scope .. " .ax-force-light{" .. light .. "}")
+	end
+	-- Fit: the pane's width in design px is its column count times Tern's cell width.
+	for c = 1, M.MAX_COLS do
+		table.insert(out, root .. ".ax-s" .. tostring(c) .. "{--ax-s:calc(" .. tostring(c) .. " * var(--sf-cw, 8px))}")
+	end
+	for i, w in widths do
+		table.insert(out, root .. "." .. scope .. "-u" .. tostring(i) .. "{--ax-u:calc(var(--ax-s) / " .. M.nfmt(math.max(1, w)) .. ")}")
+	end
+	for _, rule in sheet.rules do
+		table.insert(out, rule)
+	end
+	return table.concat(out, "\n")
+end
+
 -- The literal value of a paint for one mode, for things CSS cannot re-theme (SVG paths).
 function M.tokenLiteral(v: any, tokens: { [string]: any }?, mode: string): string?
 	if type(v) ~= "string" then

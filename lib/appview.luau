@@ -35,45 +35,54 @@ function M.scopeOf(loaded: session.Loaded, pageIndex: number): string
 	return "ax-" .. loaded.hash .. "-p" .. tostring(pageIndex)
 end
 
--- Renders `page` with a fresh sheet: the class ids and rules for that page, and its Tern node.
-function M.sheetFor(loaded: session.Loaded, pageIndex: number, api: Api, base: string?): (css.Sheet?, any?)
+local function renderPage(loaded: session.Loaded, pageIndex: number, icon: (string?) -> string?): any?
 	local page = loaded.pages[pageIndex]
 	if not page then
 		return nil
 	end
-	local sheet = css.newSheet(M.scopeOf(loaded, pageIndex))
 	local ctx: render.Ctx = {
 		tokens = loaded.doc and loaded.doc.tokens,
-		icon = api.icon,
+		icon = icon,
 		theme = "light",
 		diag = {},
 		path = "/pages/" .. tostring(pageIndex),
 	}
-	local root = render.page(page, ctx)
-	local node = tern_out.tree(root, sheet, api.ui, api.blob, api.asset, base or "")
-	return sheet, node
+	return render.page(page, ctx)
+end
+
+local function noIcon(_: string?): string?
+	return nil
+end
+
+local function rawBlob(bytes: string, _: string): string
+	return bytes
+end
+
+local function buildPage(loaded: session.Loaded, pageIndex: number, api: Api, base: string?, sheet: css.Sheet): any?
+	local root = renderPage(loaded, pageIndex, api.icon)
+	if not root then
+		return nil
+	end
+	return tern_out.tree(root, sheet, api.ui, api.blob, api.asset, base or "")
+end
+
+-- Renders `page` with a fresh sheet: the class ids and rules for that page, and its Tern node.
+function M.sheetFor(loaded: session.Loaded, pageIndex: number, api: Api, base: string?): (css.Sheet?, any?)
+	if not loaded.pages[pageIndex] then
+		return nil
+	end
+	local sheet = css.newSheet(M.scopeOf(loaded, pageIndex))
+	return sheet, buildPage(loaded, pageIndex, api, base, sheet)
 end
 
 -- The design's sheet alone: same class ids, no nodes and no blobs (the window half calls it).
 function M.sheetOnly(loaded: session.Loaded, pageIndex: number): css.Sheet?
-	local page = loaded.pages[pageIndex]
-	if not page then
+	local root = renderPage(loaded, pageIndex, noIcon)
+	if not root then
 		return nil
 	end
 	local sheet = css.newSheet(M.scopeOf(loaded, pageIndex))
-	local ctx: render.Ctx = {
-		tokens = loaded.doc and loaded.doc.tokens,
-		icon = function(): string?
-			return nil
-		end,
-		theme = "light",
-		diag = {},
-		path = "/pages/" .. tostring(pageIndex),
-	}
-	local root = render.page(page, ctx)
-	tern_out.tree(root, sheet, uit.stub(), function(bytes: string, _: string): string
-		return bytes
-	end, nil, "")
+	tern_out.tree(root, sheet, uit.stub(), rawBlob, nil, "")
 	return sheet
 end
 
@@ -87,19 +96,35 @@ function M.pageSheet(loaded: session.Loaded, pageIndex: number): string?
 	return css.sheetText(sheet, loaded.doc and loaded.doc.tokens, { pageW = page.width })
 end
 
--- One stylesheet holding every page's scope, so one block can draw them all at once.
-function M.pagesSheet(loaded: session.Loaded): string?
-	local parts: { string } = {}
+-- Renders every page into one design-wide sheet (`gridScope`), so pages share class ids and
+-- each distinct declaration is written once. Nodes come back by page index.
+function M.gridPages(loaded: session.Loaded, api: Api, base: string?): (css.Sheet, { [number]: any })
+	local sheet = css.newSheet(M.gridScope(loaded))
+	local nodes: { [number]: any } = {}
 	for i = 1, #loaded.pages do
-		local text = M.pageSheet(loaded, i)
-		if text then
-			table.insert(parts, text)
+		local node = buildPage(loaded, i, api, base, sheet)
+		if node then
+			nodes[i] = node
 		end
 	end
-	if #parts == 0 then
+	return sheet, nodes
+end
+
+-- The overview's whole stylesheet text, built in page order like the view so class ids match.
+function M.gridSheetText(loaded: session.Loaded): string?
+	if #loaded.pages == 0 then
 		return nil
 	end
-	return table.concat(parts, "\n")
+	local sheet = css.newSheet(M.gridScope(loaded))
+	local widths: { number } = {}
+	for i = 1, #loaded.pages do
+		local root = renderPage(loaded, i, noIcon)
+		if root then
+			tern_out.tree(root, sheet, uit.stub(), rawBlob, nil, "")
+		end
+		widths[i] = math.max(1, tonumber(loaded.pages[i].width) or 1)
+	end
+	return css.gridSheetText(sheet, loaded.doc and loaded.doc.tokens, widths)
 end
 
 function M.gridScope(loaded: session.Loaded): string
@@ -127,17 +152,20 @@ local function pageView(state: session.State, api: Api): any
 	return node
 end
 
--- Every page in one scrollable contact sheet. Each page keeps its own sheet scope and is
--- sized in Tern cells, so the whole page (layout, text, images) scales uniformly.
+-- Every page in one scrollable contact sheet. All pages draw from one shared sheet scope,
+-- so class ids and declaration rules are deduplicated across pages; each page's root
+-- carries the scope, its own unit class and the fit width in Tern cells.
 local function gridView(state: session.State, api: Api): any
 	local ui = api.ui
 	local loaded = state.loaded
 	local _, widthCols = session.gridLayout(state.cols)
+	local scope = M.gridScope(loaded)
+	local _, roots = M.gridPages(loaded, api, state.base)
 	local cells: { any } = {}
 	for i, page in loaded.pages do
-		local sheet, root = M.sheetFor(loaded, i, api, state.base)
-		if sheet and root then
-			local classes: { string } = { "ax-page", sheet.scope, "ax-s" .. tostring(widthCols) }
+		local root = roots[i]
+		if root then
+			local classes: { string } = { "ax-page", scope, scope .. "-u" .. tostring(i), "ax-s" .. tostring(widthCols) }
 			if state.view.dark then
 				table.insert(classes, "ax-dark")
 			end
