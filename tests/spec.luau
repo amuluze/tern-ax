@@ -93,6 +93,8 @@ function M.run(read: (path: string) -> string?, log: (line: string) -> ()): Resu
 	has(text, ".ax-page.ax-deadbeef.ax-dark{", "dark token rule")
 	has(text, "--t-bg:#111318", "dark token value")
 	has(text, "--t-radius:calc(10 * var(--ax-u))", "dimension tokens scale with the page")
+	has(text, "--t-space:calc(12 * var(--ax-u))", "px-valued number tokens scale with the page")
+	has(text, "--t-weight:600", "unitless number tokens stay raw")
 	has(text, ".ax-deadbeef .ax-force-dark{", "node-level dark re-declares tokens")
 	has(text, ".ax-page.ax-deadbeef.ax-s34{--ax-s:calc(34 * var(--sf-cw, 8px))}", "fit basis is the pane's exact cell width")
 	has(text, ".ax-page.ax-deadbeef.ax-zm17{--ax-s:960px}", "manual zoom at design size")

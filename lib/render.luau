@@ -140,34 +140,43 @@ end
 local function partBox(node: any, parts: { string }): string
 	local part = node.part
 	local v = node.variant
+	local function px(n: number): string
+		return css.scaled(n)
+	end
 	if part == "statusTag" then
 		local tone = if v == "failed" then "var(--t-danger,#dc2626)" elseif v == "completed" then "var(--t-success,#16a34a)" elseif v == "paused" then "var(--t-warning,#d97706)" else "var(--t-accent,#0d9488)"
-		table.insert(parts, "display:inline-flex;align-items:center;gap:4px;padding:1px 8px;border-radius:999px;font-size:11px;font-weight:500;white-space:nowrap")
+		table.insert(parts, "display:inline-flex;align-items:center;gap:" .. px(4) .. ";padding:" .. px(1) .. " " .. px(8) .. ";border-radius:" .. px(999) .. ";font-size:" .. px(11) .. ";font-weight:500;white-space:nowrap")
 		table.insert(parts, "color:" .. tone .. ";background:color-mix(in srgb," .. tone .. " 14%,transparent)")
 	elseif part == "divider" then
-		table.insert(parts, "height:1px;align-self:stretch;flex-shrink:0;background:var(--t-border-subtle,#d8d5cd)")
+		table.insert(parts, "height:" .. px(1) .. ";align-self:stretch;flex-shrink:0;background:var(--t-border-subtle,#d8d5cd)")
 	elseif part == "bubble" then
-		table.insert(parts, "display:inline-flex;padding:8px 12px;border-radius:12px;font-size:13px;line-height:1.4;max-width:80%;background:var(--t-bg-card,#fff);color:var(--t-text-primary,#111)")
+		table.insert(parts, "display:inline-flex;padding:" .. px(8) .. " " .. px(12) .. ";border-radius:" .. px(12) .. ";font-size:" .. px(13) .. ";line-height:1.4;max-width:80%;background:var(--t-bg-card,#fff);color:var(--t-text-primary,#111)")
 		if v == "user" then
 			table.insert(parts, "align-self:flex-end;background:var(--t-accent,#0d9488);color:var(--t-text-on-accent,#fff)")
 		end
 	elseif part == "banner" then
-		table.insert(parts, "display:flex;align-items:center;gap:8px;padding:6px 12px;border-radius:8px;font-size:12px;background:var(--t-bg-hover,#eee);color:var(--t-text-primary,#111)")
+		table.insert(parts, "display:flex;align-items:center;gap:" .. px(8) .. ";padding:" .. px(6) .. " " .. px(12) .. ";border-radius:" .. px(8) .. ";font-size:" .. px(12) .. ";background:var(--t-bg-hover,#eee);color:var(--t-text-primary,#111)")
 	elseif part == "actionButton" then
-		table.insert(parts, "display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:6px;font-size:12px;border:1px solid var(--t-border-subtle,#ddd);color:var(--t-text-primary,#111);white-space:nowrap")
+		table.insert(parts, "display:inline-flex;align-items:center;gap:" .. px(6) .. ";padding:" .. px(4) .. " " .. px(10) .. ";border-radius:" .. px(6) .. ";font-size:" .. px(12) .. ";border-style:solid;border-width:" .. px(1) .. ";border-color:var(--t-border-subtle,#ddd);color:var(--t-text-primary,#111);white-space:nowrap")
 		if v == "primary" then
 			table.insert(parts, "background:var(--t-accent,#0d9488);color:var(--t-text-on-accent,#fff);border-color:transparent")
 		end
 	elseif part == "mentionBadge" then
-		table.insert(parts, "display:inline-flex;padding:1px 6px;border-radius:6px;font-size:11px;background:var(--t-bg-hover,#eee);color:var(--t-accent,#0d9488)")
+		table.insert(parts, "display:inline-flex;padding:" .. px(1) .. " " .. px(6) .. ";border-radius:" .. px(6) .. ";font-size:" .. px(11) .. ";background:var(--t-bg-hover,#eee);color:var(--t-accent,#0d9488)")
 	else
-		table.insert(parts, "display:inline-flex;padding:2px 6px;border:1px dashed #f00;font-size:10px;color:#f00")
+		table.insert(parts, "display:inline-flex;padding:" .. px(2) .. " " .. px(6) .. ";border-style:dashed;border-width:" .. px(1) .. ";border-color:#f00;font-size:" .. px(10) .. ";color:#f00")
 	end
 	table.insert(parts, "align-self:flex-start;position:relative")
 	return part or ""
 end
 
-local PLACEHOLDER = "display:inline-flex;align-self:flex-start;align-items:center;justify-content:center;min-height:18px;padding:2px 8px;border:1px dashed rgba(200,120,255,.75);border-radius:4px;color:rgba(225,180,255,.95);font-size:11px;white-space:nowrap;position:relative"
+local PLACEHOLDER = table.concat({
+	"display:inline-flex", "align-self:flex-start", "align-items:center", "justify-content:center",
+	"min-height:" .. css.scaled(18), "padding:" .. css.scaled(2) .. " " .. css.scaled(8),
+	"border-style:dashed", "border-width:" .. css.scaled(1), "border-color:rgba(200,120,255,.75)",
+	"border-radius:" .. css.scaled(4), "color:rgba(225,180,255,.95)", "font-size:" .. css.scaled(11),
+	"white-space:nowrap", "position:relative",
+}, ";")
 
 local function propsSummary(node: any): string?
 	local bits: { string } = {}
@@ -419,7 +428,7 @@ build = function(node: any, parentDir: string, theme: string, ctx: Ctx, path: st
 		return v
 	end
 
-	table.insert(parts, "display:inline-flex;padding:2px 6px;border:1px dashed #f00;font-size:10px;color:#f00;white-space:nowrap")
+	table.insert(parts, "display:inline-flex;padding:" .. css.scaled(2) .. " " .. css.scaled(6) .. ";border-style:dashed;border-width:" .. css.scaled(1) .. ";border-color:#f00;font-size:" .. css.scaled(10) .. ";color:#f00;white-space:nowrap")
 	warn(ctx, path2, "unknown node kind " .. tostring(kind))
 	return el(id, parts, "unknown: " .. tostring(kind))
 end

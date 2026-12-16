@@ -34,6 +34,14 @@
     "radius": {
       "$type": "dimension",
       "$value": "10px"
+    },
+    "space": {
+      "$type": "number",
+      "$value": "12px"
+    },
+    "weight": {
+      "$type": "number",
+      "$value": 600
     }
   },
   "symbols": {

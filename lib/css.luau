@@ -138,12 +138,12 @@ function M.radius(r: any): string?
 	return M.length(r)
 end
 
--- Border widths in CSS order (top, right, bottom, left); a missing width is 1px like CSS.
+-- Border widths in CSS order (top, right, bottom, left); a missing width is 1 design px.
 function M.strokeWidths(sw: any): { string }
 	if type(sw) == "table" then
 		return { M.length(sw.top) or "0px", M.length(sw.right) or "0px", M.length(sw.bottom) or "0px", M.length(sw.left) or "0px" }
 	end
-	local one = M.length(sw) or "1px"
+	local one = M.length(sw) or M.scaled(1)
 	return { one, one, one, one }
 end
 
@@ -288,7 +288,9 @@ export type SheetSpec = {
 M.MAX_COLS = 400
 
 local function tokenValue(val: any, kind: string): string
-	if kind == "dimension" then
+	-- Lengths scale with the page unit like every other design px. Axiom's tokens type them
+	-- as `number` too (weights are unitless numbers, lengths carry a px suffix).
+	if kind == "dimension" or (type(val) == "string" and string.match(val, "^%-?%d*%.?%d+px$")) then
 		return M.scaledValue(val) or "0"
 	end
 	return cssValue(val)

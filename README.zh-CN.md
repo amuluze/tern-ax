@@ -14,7 +14,7 @@
 
 - **全部 `.ax` 节点**：`frame`、`text`、`icon`（`icons.json` 里的 Lucide 几何）、`rect`、`ellipse`（含 `innerRadius` 环）、`path`、`image`（fit/stretch/tile/cover）、`overlay`（九宫格锚点、带符号残差、scrim）、`part`（状态标签、气泡、横幅、操作按钮、@ 徽章、分隔线），以及 `component`（注册表组件画成虚线占位框，带名字与 props 键）。
 - **symbol**：命名文档内 `symbols` 的 `component` 节点就地展开；`{$param}` 由实例 props 解析，`{$mock}` 显示 mock 值，`{$bind}` 显示成 `{数据源}`。
-- **token**：`$value` 字符串变成 CSS 自定义属性（`--t-<名字>`）；`{light, dark}` 双档在暗色类下切换；节点的 `theme` 会把另一档值重声明在自己的子树上。
+- **token**：`$value` 字符串变成 CSS 自定义属性（`--t-<名字>`）；`{light, dark}` 双档在暗色类下切换；节点的 `theme` 会把另一档值重声明在自己的子树上。长度 token（`dimension` 类型，或带 px 值的 `number` 类型）像其他设计 px 一样随页面单位缩放（字重等无量纲 `number` 保持原值），所以 fit、手动缩放与总览都保持比例。
 - **绘制**：字面色、token 引用、`linear`/`radial`/`angular` 渐变、图片填充（作为绝对定位的图片层）、逐边 `strokeWidth`、`cornerRadius`（数值 / token / 四角数组）、外阴影。
 - **文本**：字号、字重、字族、`lineHeight`（`{unit, value}`）、字距、对齐、三种 `wrap`（`nowrap` / `width` / `width-height`）。
 - **诊断**：格式版本、未知节点种类/键、未声明 token、未知 part 变体等问题被收集而不阻断渲染；`g` 查看。
