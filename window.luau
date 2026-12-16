@@ -13,18 +13,6 @@ local PANEL_CMD = "plugin.ax.panel"
 
 local installed: string? = nil
 
--- Each preview opened in a panel's slot → the panel it parked, so the chord can swap back.
-local panelPreview: { [number]: number } = {}
-
-local function prunePanelPreview(pane: number)
-	panelPreview[pane] = nil
-	for preview, panel in panelPreview do
-		if panel == pane then
-			panelPreview[preview] = nil
-		end
-	end
-end
-
 local function readSheet(rel: string): string
 	local ok, text = pcall(tern.fs.read, tern.plugin.data .. "/" .. rel, MAX_SHEET)
 	if ok and type(text) == "string" then
@@ -108,9 +96,8 @@ end)
 tern.on("pane_created", function(_, cx)
 	install(cx)
 end)
-tern.on("pane_closed", function(ev, cx)
+tern.on("pane_closed", function(_, cx)
 	install(cx)
-	prunePanelPreview(ev.pane)
 end)
 
 -- A design is watched by polling its bytes: Tern exposes no arbitrary-file watch API.
@@ -257,8 +244,9 @@ tern.route.open(function(req, cx)
 	return nil
 end)
 
--- A design chosen in a panel (its host half's `cx:open`) opens in the panel's own pane slot: the
--- panel is parked and comes back when the preview closes, instead of a new split appearing.
+-- A design chosen in a panel (its host half's `cx:open`) takes over the panel's pane for good: the
+-- preview opens beside the panel and the panel closes, so the cut collapses onto its slot and no
+-- new split remains.
 tern.route.link(function(link, cx)
 	local path = tostring(link.url)
 	if string.match(path, "%.ax$") == nil then
@@ -272,12 +260,11 @@ tern.route.link(function(link, cx)
 		return nil
 	end
 	watchDesign(cx, path)
-	cx.layout:focus(info.pane)
-	local preview = cx:new_block("ax.preview", { path }, "over")
+	local preview = cx:new_block("ax.preview", { path }, "beside", { target = info.pane, dir = "right" })
 	if not preview then
 		return nil
 	end
-	panelPreview[preview] = info.pane
+	cx.layout:close(info.pane)
 	return { handled = true } :: any
 end)
 
@@ -285,16 +272,6 @@ end)
 -- lists the .ax designs under the focused pane's folder, so another tab gets its own.
 local function openPanel(cx: any)
 	local focused: any = cx.session:pane("@focused")
-	-- A preview showing in a panel's slot (its design was chosen there): the chord brings the panel
-	-- back by closing the preview, whose slot unparks the panel it displaced.
-	if focused then
-		local panel: number? = panelPreview[focused.pane]
-		if panel ~= nil and cx.session:pane(panel) ~= nil then
-			panelPreview[focused.pane] = nil
-			cx.layout:close(focused.pane)
-			return
-		end
-	end
 	local tab: number? = if focused then focused.tab else nil
 	if tab ~= nil then
 		for _, pane in cx.session:panes() do

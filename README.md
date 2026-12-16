@@ -89,9 +89,9 @@ stylesheet (one scope per page) to `<plugin data>/sheets/ax-<sha256>-grid.css`.
 `<folder>/.pen`, so that folder is listed when it exists (the panel's header names it); a folder
 without `.pen` is scanned as a whole. `↑` `↓` move, `↵` or a double-click opens the chosen design
 (it goes through the window's `.ax` route, so it also becomes the watched design), `r` rescans. The
-design opens in the panel's own pane: the panel is parked while the preview shows there and comes
-back when the preview closes (`⌃⌥A` on that preview closes it). A panel already open in the focused
-pane's tab is focused instead of opened again; another tab gets its own.
+design takes over the panel's pane: the panel closes for good (closing the preview does not bring
+it back) and the design stays in that pane. A panel already open in the focused pane's tab is
+focused instead of opened again; another tab gets its own.
 
 The walk is bounded so the block's init stays inside its budget: at most 8 directory levels,
 400 directories and 500 designs; dot-folders and `node_modules`, `target`, `dist`, `build`,
