@@ -360,11 +360,12 @@ tern.block.define("preview", {
 	end,
 })
 
--- The design panel: every .ax under the folder it was opened for, chosen with ↑↓ and opened with ↵ or a
--- double-click. Opening goes through the window's `route.open`, so the window half claims it like any
--- other .ax open (and makes it the watched design).
+-- The design panel: every .ax under the folder it was opened for (its `.pen` folder when it has one),
+-- chosen with ↑↓ and opened with ↵ or a double-click. Opening goes through the window's `route.open`,
+-- so the window half claims it like any other .ax open (and makes it the watched design).
 type Panel = {
-	root: string,
+	root: string, -- the folder the panel was opened for
+	dir: string, -- the folder listed: `root/.pen` when it exists, else `root`
 	files: { scan.Entry },
 	truncated: boolean,
 	cursor: number, -- 1-based index into `files`
@@ -392,12 +393,14 @@ local function push(list: { any }, node: any)
 end
 
 local function rescan(state: Panel)
+	state.dir = state.root
 	state.files = {}
 	state.truncated = false
 	if not isAbsolute(state.root) then
 		return
 	end
 	local res = scan.scan(state.root, listDir)
+	state.dir = res.root
 	state.files = res.files
 	state.truncated = res.truncated
 	if state.cursor > #state.files then
@@ -414,7 +417,7 @@ tern.block.define("designs", {
 		if root == "" and type(cx.cwd) == "string" then
 			root = cx.cwd
 		end
-		local state: Panel = { root = root, files = {}, truncated = false, cursor = 1 }
+		local state: Panel = { root = root, dir = root, files = {}, truncated = false, cursor = 1 }
 		if type(saved) == "table" and type(saved.cursor) == "number" then
 			state.cursor = math.max(1, math.floor(saved.cursor))
 		end
@@ -425,8 +428,8 @@ tern.block.define("designs", {
 	view = function(state: Panel, _cx: any)
 		local ui = tern.ui
 		local head: { any } = { ui.span("AX designs", "strong") }
-		if isAbsolute(state.root) then
-			push(head, ui.span(" · " .. state.root, "muted"))
+		if isAbsolute(state.dir) then
+			push(head, ui.span(" · " .. state.dir, "muted"))
 		end
 		local body: { any } = {}
 		if not isAbsolute(state.root) then

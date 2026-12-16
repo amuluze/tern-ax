@@ -4,11 +4,12 @@
 
 export type Entry = {
 	path: string, -- the design's path, as the walk built it
-	rel: string, -- its path below the root, what the panel lists
+	rel: string, -- its path below `root`, what the panel lists
 	name: string, -- its file name
 }
 
 export type Result = {
+	root: string, -- the folder listed: `<root>/.pen` when the workspace has one, else `<root>`
 	files: { Entry }, -- sorted by `rel`
 	truncated: boolean, -- a bound stopped the walk before the tree ended
 	dirs: number, -- directories listed
@@ -26,6 +27,9 @@ local M = {}
 M.MAX_DEPTH = 8
 M.MAX_DIRS = 400
 M.MAX_FILES = 500
+
+-- Axiom workspaces keep their designs here; a `.ax` elsewhere in the tree is usually a test fixture.
+M.PEN_DIR = ".pen"
 
 -- Generated or vendored folders never hold a design worth listing.
 local SKIP: { [string]: boolean } = {
@@ -49,10 +53,12 @@ function M.scan(root: string, list: (path: string) -> { string }?, opts: Options
 	local maxDepth = if opts and opts.maxDepth then opts.maxDepth else M.MAX_DEPTH
 	local maxDirs = if opts and opts.maxDirs then opts.maxDirs else M.MAX_DIRS
 	local maxFiles = if opts and opts.maxFiles then opts.maxFiles else M.MAX_FILES
+	local pen = root .. "/" .. M.PEN_DIR
+	local listed = if root ~= "" and list(pen) ~= nil then pen else root
 	local files: { Entry } = {}
 	local dirs = 0
 	local truncated = false
-	local queue: { { path: string, depth: number, rel: string } } = { { path = root, depth = 0, rel = "" } }
+	local queue: { { path: string, depth: number, rel: string } } = { { path = listed, depth = 0, rel = "" } }
 	local head = 1
 	while head <= #queue do
 		local dir = queue[head]
@@ -86,7 +92,7 @@ function M.scan(root: string, list: (path: string) -> { string }?, opts: Options
 		local la, lb = string.lower(a.rel), string.lower(b.rel)
 		return if la ~= lb then la < lb else a.rel < b.rel
 	end)
-	return { files = files, truncated = truncated, dirs = dirs }
+	return { root = listed, files = files, truncated = truncated, dirs = dirs }
 end
 
 return M

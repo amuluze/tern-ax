@@ -352,6 +352,36 @@ function M.run(read: (path: string) -> string?, log: (line: string) -> ()): Resu
 	eq(#scan.scan("/missing", listTree).files, 0, "an unreadable root yields no designs")
 	ok(not scan.scan("/missing", listTree).truncated, "an unreadable root is not truncated")
 
+	-- a workspace's .pen folder takes over the walk; a folder without one is scanned as a whole
+	local workspace: { [string]: { string } } = {
+		["/w"] = { ".pen", "src", "stray.ax" },
+		["/w/src"] = { "other.ax" },
+		["/w/.pen"] = { "main.ax", "parts" },
+		["/w/.pen/parts"] = { "card.ax" },
+	}
+	local function listWorkspace(path: string): { string }?
+		return workspace[path]
+	end
+	local pen = scan.scan("/w", listWorkspace)
+	eq(pen.root, "/w/.pen", "scan prefers the workspace's .pen folder")
+	eq(#pen.files, 2, "scan lists only the .pen designs")
+	eq(pen.files[1].rel, "main.ax", "scan paths are relative to .pen")
+	eq(pen.files[2].path, "/w/.pen/parts/card.ax", "scan builds absolute paths under .pen")
+	ok(not pen.truncated, "scan of a .pen folder is not truncated")
+
+	local noPen = scan.scan("/w/src", listWorkspace)
+	eq(noPen.root, "/w/src", "scan falls back to the folder without .pen")
+	eq(noPen.files[1].rel, "other.ax", "scan lists the folder's own designs")
+
+	local unreadablePen = scan.scan("/x", function(path: string): { string }?
+		if path == "/x/.pen" then
+			return nil
+		end
+		return { "a.ax", ".pen" }
+	end)
+	eq(unreadablePen.root, "/x", "an unreadable .pen falls back to the folder")
+	eq(#unreadablePen.files, 1, "the fallback lists the folder's designs, not a hidden folder")
+
 	log(string.format("axiom tests: %d passed, %d failed", passed, failed))
 	return { passed = passed, failed = failed }
 end
