@@ -153,6 +153,56 @@ tern plugin types .
 
 测试稿在 `tests/fixtures/{empty-state,kitchen-sink,bad-version,broken}.ax`；其中 `empty-state.ax` 拷贝自 Axiom 自带的 `EmptyState` 用例。
 
+### 复现并验证实时更新
+
+已打开的预览在 `.ax` 文件变化后无需按 `r` 就会重载：host 块每秒读取并哈希一次设计稿，
+窗口半在 0.5 秒内安装新的样式表。可以用无头 Tern 端到端复现，不需要窗口或守护进程：
+
+```sh
+mkdir -p /tmp/ax-live
+cp tests/fixtures/empty-state.ax /tmp/ax-live/orig.ax
+sed 's/暂无订单/已更新订单/g' tests/fixtures/empty-state.ax > /tmp/ax-live/updated.ax
+cat > /tmp/ax-live/scenario.txt <<'EOF'
+run "cp /tmp/ax-live/orig.ax /tmp/ax-live/design.ax"
+palette "Axiom: Open design"
+key Enter
+wait 200
+type "/tmp/ax-live/design.ax"
+wait 200
+key Enter
+wait 500
+focus right
+plugins expect "暂无订单"
+focus left
+wait 1200
+run "cp /tmp/ax-live/updated.ax /tmp/ax-live/design.ax"
+wait 1200
+focus right
+plugins expect "已更新订单"
+wait 600
+shot updated
+EOF
+tern plugin test . /tmp/ax-live/scenario.txt --out /tmp/ax-live/shots
+```
+
+`tern plugin test` 会自行加载整个插件包，并分别在亮、暗主题下运行场景；文件替换后未发送
+`r` 就出现“已更新订单”，两次运行都通过。等待超过 1 秒 + 0.5 秒的轮询窗口后，`wait`
+可以按需缩短。`shot` 会把渲染布局与 PNG 写到 `/tmp/ax-live/shots` 供检查。若要一并验证
+损坏文件路径，可在预览打开时把 `tests/fixtures/broken.ax` 拷到
+`/tmp/ax-live/design.ax` 并预期看到 `invalid JSON`，再把 `updated.ax` 拷回，预期重新出现
+“已更新订单”。
+
+模块测试也可以用同样的方式无头运行：
+
+```sh
+printf 'plugins run plugin.ax.tests\n' > /tmp/ax-live/tests.txt
+tern plugin test . /tmp/ax-live/tests.txt
+```
+
+在插件提交 `1269f11883`（随 `v0.3.5` 发布）、Tern `1.0.3 (8055aad)` 上实测：模块测试
+149 passed，0 failed；实时重载场景在亮、暗主题下均通过；把已打开的设计稿换成
+`broken.ax` 后显示 `invalid JSON`，恢复合法设计后自动重新渲染页面。
+
 ## 许可
 
 MIT

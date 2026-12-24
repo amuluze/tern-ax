@@ -180,6 +180,58 @@ tern plugin types .
 
 The test fixtures are `tests/fixtures/{empty-state,kitchen-sink,bad-version,broken}.ax`; `empty-state.ax` is a copy of Axiom's own `EmptyState` fixture.
 
+### Verifying live reload
+
+An open preview reloads a changed `.ax` file without pressing `r`: the host block reads and
+hashes the design every 1 s, and the window re-installs the new sheet within 0.5 s. This can be
+reproduced end to end in a headless Tern, with no window or daemon:
+
+```sh
+mkdir -p /tmp/ax-live
+cp tests/fixtures/empty-state.ax /tmp/ax-live/orig.ax
+sed 's/暂无订单/已更新订单/g' tests/fixtures/empty-state.ax > /tmp/ax-live/updated.ax
+cat > /tmp/ax-live/scenario.txt <<'EOF'
+run "cp /tmp/ax-live/orig.ax /tmp/ax-live/design.ax"
+palette "Axiom: Open design"
+key Enter
+wait 200
+type "/tmp/ax-live/design.ax"
+wait 200
+key Enter
+wait 500
+focus right
+plugins expect "暂无订单"
+focus left
+wait 1200
+run "cp /tmp/ax-live/updated.ax /tmp/ax-live/design.ax"
+wait 1200
+focus right
+plugins expect "已更新订单"
+wait 600
+shot updated
+EOF
+tern plugin test . /tmp/ax-live/scenario.txt --out /tmp/ax-live/shots
+```
+
+`tern plugin test` loads the package itself and runs the scenario in light and dark; both runs
+pass when the preview refreshes after the file copy and no `r` key is sent. A shorter `wait`
+works once the 1 s + 0.5 s polling window has elapsed. `shot` writes the rendered layout and
+PNG to `/tmp/ax-live/shots` for inspection. To check the broken-file path too, copy
+`tests/fixtures/broken.ax` over `/tmp/ax-live/design.ax` while the preview is open and expect
+`invalid JSON`, then copy `updated.ax` back and expect `已更新订单` again.
+
+Module tests run headless the same way:
+
+```sh
+printf 'plugins run plugin.ax.tests\n' > /tmp/ax-live/tests.txt
+tern plugin test . /tmp/ax-live/tests.txt
+```
+
+Verified at plugin commit `1269f11883` (released in `v0.3.5`) with Tern `1.0.3 (8055aad)`:
+module tests reported 149 passed, 0 failed; the live-reload scenario passed in light and dark;
+replacing the open design with `broken.ax` showed `invalid JSON` and restoring a valid design
+re-rendered its page automatically.
+
 ## License
 
 MIT
