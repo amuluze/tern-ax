@@ -23,6 +23,9 @@ export type PageSpec = {
 
 local M = {}
 
+-- A page's expanded node budget; symbol fan-out cannot grow without bound.
+M.MAX_NODES = 200000
+
 -- Text positions of a node that take strings or bindings.
 local TEXT_KEYS: { string } = { "text", "label", "supporting" }
 
@@ -55,8 +58,15 @@ local function resolve(v: any, props: { [string]: any } | nil, path: string, dia
 	return given
 end
 
-local function expandNode(node: any, doc: any, props: { [string]: any } | nil, idPrefix: string, path: string, diag: { validate.Diag }, counter: { n: number }): any
+local function expandNode(node: any, doc: any, props: { [string]: any } | nil, idPrefix: string, path: string, diag: { validate.Diag }, counter: { n: number, warned: boolean? }, stack: { [string]: boolean }): any
 	counter.n += 1
+	if counter.n > M.MAX_NODES then
+		if not counter.warned then
+			counter.warned = true
+			table.insert(diag, { level = "warning", path = path, message = "expansion stopped after " .. tostring(M.MAX_NODES) .. " nodes" })
+		end
+		return node
+	end
 	if type(node) ~= "table" then
 		return node
 	end
@@ -80,7 +90,7 @@ local function expandNode(node: any, doc: any, props: { [string]: any } | nil, i
 		if type(out.children) == "table" then
 			local kids: { any } = {}
 			for i, child in out.children do
-				kids[i] = expandNode(child, doc, props, idPrefix, path .. "/" .. childId(child, i), diag, counter)
+				kids[i] = expandNode(child, doc, props, idPrefix, path .. "/" .. childId(child, i), diag, counter, stack)
 			end
 			out.children = kids
 		end
@@ -93,6 +103,11 @@ local function expandNode(node: any, doc: any, props: { [string]: any } | nil, i
 	if not (type(sym) == "table" and type(sym.body) == "table") then
 		return node
 	end
+	local symKey = tostring(name)
+	if stack[symKey] then
+		table.insert(diag, { level = "warning", path = path, message = "symbol cycle at " .. symKey })
+		return node
+	end
 	local p: { [string]: any } = {}
 	if type(sym.props) == "table" then
 		for k in sym.props do
@@ -100,10 +115,12 @@ local function expandNode(node: any, doc: any, props: { [string]: any } | nil, i
 		end
 	end
 	local prefix = tostring(node.id) .. "~s:"
+	stack[symKey] = true
 	local expanded: { any } = {}
 	for i, child in sym.body do
-		expanded[i] = expandNode(child, doc, p, prefix, path .. "/" .. childId(child, i), diag, counter)
+		expanded[i] = expandNode(child, doc, p, prefix, path .. "/" .. childId(child, i), diag, counter, stack)
 	end
+	stack[symKey] = nil
 	if #expanded == 1 then
 		return expanded[1]
 	end
@@ -115,10 +132,11 @@ end
 -- Builds the renderable spec of `doc.pages[index]`, expanding symbols on the way.
 function M.page(doc: any, index: number, diag: { validate.Diag }): PageSpec
 	local page = doc.pages[index]
-	local counter = { n = 0 }
+	local counter: { n: number, warned: boolean? } = { n = 0 }
+	local stack: { [string]: boolean } = {}
 	local tree: { any } = {}
 	for i, node in page.tree do
-		tree[i] = expandNode(node, doc, nil, "", "/pages/" .. tostring(index) .. "/tree/" .. childId(node, i), diag, counter)
+		tree[i] = expandNode(node, doc, nil, "", "/pages/" .. tostring(index) .. "/tree/" .. childId(node, i), diag, counter, stack)
 	end
 	local state: { [string]: string } = {}
 	if type(page.state) == "table" then

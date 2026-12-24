@@ -61,6 +61,26 @@ function M.run(read: (path: string) -> string?, log: (line: string) -> ()): Resu
 	has(tostring(broken.error), "invalid JSON", "broken json message")
 	eq(broken.hash, load.hash(read(FIX .. "broken.ax") or ""), "invalid JSON still carries its content hash")
 
+	local cyclic = load.text([[{"ax":"1.6","symbols":{"Loop":{"body":[{"id":"inner","kind":"component","name":"Loop"}]}},"pages":[{"id":"p","name":"P","width":100,"height":100,"tree":[{"id":"root","kind":"component","name":"Loop"}]}]}]], "cycle.ax")
+	ok(cyclic.ok, "cyclic symbol document loads")
+	eq(#cyclic.pages, 1, "cyclic symbol page exists")
+	eq(cyclic.pages[1].tree[1].kind, "component", "cyclic symbol stays a placeholder")
+	local sawCycle = false
+	for _, d in cyclic.diag do
+		if string.find(d.message, "symbol cycle", 1, true) then
+			sawCycle = true
+		end
+	end
+	ok(sawCycle, "symbol cycle reported")
+
+	eq(json.decode('{"a":1}').a, 1, "pure decoder path works")
+	local oldDecode = function(_: string): any
+		error("native failed")
+	end
+	json.setDecode(oldDecode)
+	eq(json.decode('{"a":2}').a, 2, "decode falls back when a native decoder fails")
+	json.setDecode(nil)
+
 	local sink = load.load(FIX .. "kitchen-sink.ax", read)
 	ok(sink.ok, "kitchen-sink loads", sink.error)
 	eq(#sink.pages, 2, "kitchen-sink pages")
@@ -102,6 +122,12 @@ function M.run(read: (path: string) -> string?, log: (line: string) -> ()): Resu
 	eq(css.ZOOMS[17], 1, "ladder step 17 is 100%")
 	eq(select(2, css.zoomStep(0.615)), "60%", "key 0 label")
 	eq(select(2, css.zoomStep(1)), "100%", "zoom label at 100%")
+	local orderSheet = css.newSheet("ax-order")
+	local orderText = css.sheetText(orderSheet, { zeta = { ["$value"] = "#000" }, alpha = { ["$value"] = "#fff" } }, { pageW = 100, bare = true })
+	local alphaAt = string.find(orderText, "--t-alpha", 1, true) or 0
+	local zetaAt = string.find(orderText, "--t-zeta", 1, true) or 0
+	ok(alphaAt > 0 and zetaAt > 0 and alphaAt < zetaAt, "tokens are emitted in deterministic order")
+	ok(string.find(orderText, ".ax-s1{", 1, true) == nil, "bare sheet omits the fit ladder")
 
 	-- render --------------------------------------------------------------------------------
 	local stubApi: appview.Api = {
@@ -220,6 +246,7 @@ function M.run(read: (path: string) -> string?, log: (line: string) -> ()): Resu
 		has(html, "box-sizing:border-box", "html reset uses border-box")
 		has(html, "--ax-s:480px", "html sets the page unit explicitly")
 		has(html, "暂无订单", "html carries the headline text")
+		ok(string.find(html, ".ax-s1{", 1, true) == nil, "html export omits the fit ladder")
 	end
 
 	-- session ---------------------------------------------------------------------------------

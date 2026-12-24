@@ -227,10 +227,9 @@ printf 'plugins run plugin.ax.tests\n' > /tmp/ax-live/tests.txt
 tern plugin test . /tmp/ax-live/tests.txt
 ```
 
-Verified at plugin commit `1269f11883` (released in `v0.3.5`) with Tern `1.0.3 (8055aad)`:
-module tests reported 149 passed, 0 failed; the live-reload scenario passed in light and dark;
-replacing the open design with `broken.ax` showed `invalid JSON` and restoring a valid design
-re-rendered its page automatically.
+Verified in `v0.3.6` with Tern `1.0.3 (8055aad)`: module tests reported 158 passed, 0 failed;
+the live-reload scenario passed in light and dark; replacing the open design with `broken.ax`
+showed `invalid JSON` and restoring a valid design re-rendered its page automatically.
 
 ## License
 

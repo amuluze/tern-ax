@@ -11,11 +11,13 @@ local WATCH_FILE = tern.plugin.data .. "/watch"
 local PANEL = "ax.designs"
 local PANEL_CMD = "plugin.ax.panel"
 
-local installed: string? = nil
--- Per pane: the sheet text of the last successful read and its revision. Unchanged sheets are
--- not re-read, and `installedKey` lets a poll with no entry changes skip the union altogether.
+-- Per pane: the sheet text of the last successful read and its revision. Each live preview
+-- gets a reusable named sheet slot, so one pane's update does not re-parse every other
+-- preview's CSS, and closed panes free their slot without leaving sheets behind.
 local sheetCache: { [string]: { rev: string, file: string, text: string, failed: boolean? } } = {}
-local installedKey: string? = nil
+local slotOf: { [string]: number } = {}
+local slotSig: { [number]: string } = {}
+local nextSlot = 1
 
 local function readSheet(rel: string): (string, boolean)
 	local ok, text = pcall(tern.fs.read, tern.plugin.data .. "/" .. rel, MAX_SHEET)
@@ -25,10 +27,37 @@ local function readSheet(rel: string): (string, boolean)
 	return "", false
 end
 
--- Installs the union of the sheets the open previews wrote; the block owns the CSS, so the
--- window only reads files and stays far inside its timer budget. Each entry carries the sheet's
--- revision and its pane must still show the preview block: unchanged revisions reuse cached
--- text, and an unchanged set of revisions skips rebuilding the union.
+local function slotName(slot: number): string
+	return "pane-" .. tostring(slot)
+end
+
+local function freeSlot(key: string)
+	local slot = slotOf[key]
+	if slot == nil then
+		return
+	end
+	slotOf[key] = nil
+	slotSig[slot] = nil
+	if slot < nextSlot then
+		nextSlot = slot
+	end
+	tern.css(slotName(slot), "")
+end
+
+local function assignSlot(key: string): number
+	local slot = slotOf[key]
+	if slot ~= nil then
+		return slot
+	end
+	while slotSig[nextSlot] ~= nil do
+		nextSlot += 1
+	end
+	slot = nextSlot
+	slotOf[key] = slot
+	nextSlot += 1
+	return slot
+end
+
 local function install(cx: any)
 	local open = tern.kv.get("ax.open")
 	local want: { [string]: { file: string, rev: string } } = {}
@@ -54,14 +83,20 @@ local function install(cx: any)
 			sheetCache[key] = nil
 		end
 	end
+	local stale: { string } = {}
+	for key in slotOf do
+		if want[key] == nil then
+			stale[#stale + 1] = key
+		end
+	end
+	for _, key in stale do
+		freeSlot(key)
+	end
 	local keys: { string } = {}
 	for key in want do
 		keys[#keys + 1] = key
 	end
 	table.sort(keys)
-	local sig: { string } = {}
-	local parts: { string } = {}
-	local retry = false
 	for _, key in keys do
 		local w = want[key]
 		local cache = sheetCache[key]
@@ -69,29 +104,52 @@ local function install(cx: any)
 			local text, ok = readSheet(w.file)
 			cache = { rev = w.rev, file = w.file, text = text, failed = not ok }
 			sheetCache[key] = cache
-			if not ok then
-				retry = true
+		end
+		local slot = assignSlot(key)
+		local sig = w.file .. ":" .. w.rev .. (if cache.failed then ":!" else "")
+		if slotSig[slot] ~= sig then
+			slotSig[slot] = sig
+			local text = if cache.failed then "" else cache.text
+			tern.css(slotName(slot), text)
+			if not cache.failed then
+				tern.log.debug("axiom: stylesheet installed:", #text, "bytes")
 			end
 		end
-		sig[#sig + 1] = key .. ":" .. w.file .. ":" .. w.rev .. (if cache.failed then ":!" else "")
-		if cache.text ~= "" then
-			parts[#parts + 1] = cache.text
-		end
-	end
-	local sigText = table.concat(sig, "\n")
-	if not retry and sigText == installedKey then
-		return
-	end
-	installedKey = sigText
-	local text = table.concat(parts, "\n")
-	if text ~= installed then
-		installed = text
-		tern.css("view", text)
-		tern.log.debug("axiom: stylesheet installed:", #parts, "page(s),", #text, "bytes")
 	end
 end
 
+local function currentSheetText(): string
+	local keys: { string } = {}
+	for key, cache in sheetCache do
+		if not cache.failed and cache.text ~= "" then
+			keys[#keys + 1] = key
+		end
+	end
+	table.sort(keys)
+	local parts: { string } = {}
+	for _, key in keys do
+		parts[#parts + 1] = sheetCache[key].text
+	end
+	return table.concat(parts, "\n")
+end
+
 local running: any = nil
+
+-- Whether this window still shows any preview pane; an unknown answer keeps polling.
+local function hasPreviewPane(cx: any): boolean
+	local ok, panes = pcall(function()
+		return cx.session:panes()
+	end)
+	if not ok or type(panes) ~= "table" then
+		return true
+	end
+	for _, pane in panes do
+		if pane.block == "ax.preview" then
+			return true
+		end
+	end
+	return false
+end
 
 local function startPolling(cx: any)
 	if running then
@@ -106,7 +164,11 @@ local function startPolling(cx: any)
 		if not done then
 			tern.log.warn("axiom: stylesheet install failed: " .. tostring(err))
 		end
-		running = tern.timer(POLL_MS, tick)
+		if hasPreviewPane(alive) then
+			running = tern.timer(POLL_MS, tick)
+		else
+			running = nil
+		end
 	end
 	running = tern.timer(POLL_MS, tick)
 end
@@ -140,6 +202,7 @@ tern.timer(80, function(fresh: any)
 end)
 
 tern.on("pane_created", function(_, cx)
+	startPolling(cx)
 	install(cx)
 end)
 tern.on("pane_closed", function(_, cx)
@@ -150,6 +213,7 @@ end)
 -- The path lives in the plugin data directory, not kv: a preview's host half writes
 -- `ax.open` and may race a kv cache, while this file is only touched by the window half.
 local watchRunning = false
+local watchTimer: any = nil
 local watchPath: string? = nil
 local watchHash: string? = nil
 local watchCx: any = nil
@@ -215,15 +279,33 @@ local function isOpen(cx: any, path: string): boolean
 	return false
 end
 
+local function stopWatch()
+	watchRunning = false
+	if watchTimer then
+		pcall(function()
+			watchTimer.cancel()
+		end)
+		watchTimer = nil
+	end
+end
+
 local function watchTick(fresh: any)
 	if not watchRunning then
 		return
 	end
 	local live: any = fresh or watchCx
+	local keep = true
 	local function step(cx: any)
 		local path = readWatchPath()
 		if path == nil then
 			watchPath, watchHash = nil, nil
+			keep = false
+			return
+		end
+		-- An open preview reloads through its host block watcher, so the window half must
+		-- not read and hash the whole design on the UI thread every tick.
+		if isOpen(cx, path) then
+			watchPath, watchHash = path, nil
 			return
 		end
 		if path ~= watchPath then
@@ -242,11 +324,9 @@ local function watchTick(fresh: any)
 			return
 		end
 		watchHash = hash
-		if isOpen(cx, path) then
-			return
-		end
 		local pane = cx:new_block("ax.preview", { path }, "beside", { focus = false })
 		if pane then
+			startPolling(cx)
 			cx:toast("info", "Axiom: opened " .. path)
 		else
 			cx:toast("error", "Axiom: cannot open " .. path)
@@ -256,16 +336,24 @@ local function watchTick(fresh: any)
 	if not ok then
 		tern.log.warn("axiom: design watch failed: " .. tostring(err))
 	end
-	tern.timer(WATCH_MS, watchTick)
+	if watchRunning and keep then
+		watchTimer = tern.timer(WATCH_MS, watchTick)
+	else
+		stopWatch()
+	end
+end
+
+local function startWatchTimer(cx: any)
+	watchCx = cx
+	if watchRunning or readWatchPath() == nil then
+		return
+	end
+	watchRunning = true
+	watchTimer = tern.timer(WATCH_MS, watchTick)
 end
 
 startWatch = function(cx: any)
-	if watchRunning then
-		return
-	end
-	watchCx = cx
-	watchRunning = true
-	tern.timer(WATCH_MS, watchTick)
+	startWatchTimer(cx)
 end
 
 local function absolute(cx: any, text: string): string
@@ -277,15 +365,22 @@ local function absolute(cx: any, text: string): string
 	return if cwd ~= "" then cwd .. "/" .. text else text
 end
 
+-- Case-insensitive `.ax` match; the panel scan already accepts `.AX`.
+local function isAx(path: string): boolean
+	return string.match(string.lower(path), "%.ax$") ~= nil
+end
+
 local function watchDesign(cx: any, path: string)
 	writeWatchPath(path)
 	watchPath, watchHash = nil, nil
+	startWatchTimer(cx)
 end
 
 -- Every .ax a file open reaches shows in a preview beside it, and becomes the watched design.
 tern.route.open(function(req, cx)
-	if string.match(req.path, "%.ax$") then
+	if isAx(req.path) then
 		watchDesign(cx, tostring(req.path))
+		startPolling(cx)
 		return { block = "ax.preview", args = { tostring(req.path) } } :: any
 	end
 	return nil
@@ -296,7 +391,7 @@ end)
 -- new split remains.
 tern.route.link(function(link, cx)
 	local path = tostring(link.url)
-	if string.match(path, "%.ax$") == nil then
+	if not isAx(path) then
 		return nil
 	end
 	-- A link in a terminal names its pane and is not a panel's open; only an open naming no pane
@@ -311,6 +406,7 @@ tern.route.link(function(link, cx)
 	if not preview then
 		return nil
 	end
+	startPolling(cx)
 	cx.layout:close(info.pane)
 	return { handled = true } :: any
 end)
@@ -363,6 +459,7 @@ tern.command({
 			local target = absolute(live, tostring(text))
 			watchDesign(live, target)
 			live:new_block("ax.preview", { target }, "beside")
+			startPolling(live)
 		end)
 	end,
 })
@@ -393,6 +490,7 @@ tern.command({
 	run = function(cx)
 		clearWatchPath()
 		watchPath, watchHash = nil, nil
+		stopWatch()
 		cx:toast("info", "Axiom: stopped watching")
 	end,
 })
@@ -421,7 +519,7 @@ tern.command({
 	group = "Axiom",
 	icon = "code",
 	run = function(_cx)
-		tern.kv.set("ax.debug.sheet", installed or "")
+		tern.kv.set("ax.debug.sheet", currentSheetText())
 	end,
 })
 
@@ -431,8 +529,12 @@ tern.command({
 	group = "Axiom",
 	icon = "revert",
 	run = function(cx)
-		installed = nil
-		installedKey = nil
+		for _, slot in slotOf do
+			tern.css(slotName(slot), "")
+		end
+		slotOf = {}
+		slotSig = {}
+		nextSlot = 1
 		sheetCache = {}
 		install(cx)
 	end,

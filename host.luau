@@ -5,14 +5,20 @@
 local appview = require("./lib/appview")
 local html_out = require("./lib/html_out")
 local icons = require("./lib/icons")
+local json = require("./lib/json")
 local load = require("./lib/load")
 local render = require("./lib/render")
 local scan = require("./lib/scan")
 local session = require("./lib/session")
+local tern_out = require("./lib/tern_out")
 
 load.setHash(tern.sha256)
+if type(tern.json) == "table" and type(tern.json.decode) == "function" then
+	json.setDecode(tern.json.decode)
+end
 
 local MAX_BYTES = 8 * 1024 * 1024
+local MAX_ASSET = 24 * 1024 * 1024
 local WATCH_MS = 1000
 
 local function readFile(path: string): string?
@@ -25,21 +31,35 @@ local MIME: { [string]: string } = {
 	webp = "image/webp", svg = "image/svg+xml",
 }
 
-local function readAsset(path: string): { string }?
-	local ok, bytes = pcall(tern.fs.read, path, 24 * 1024 * 1024)
+-- Reads an asset with its MIME type; used by image nodes and HTML export.
+local function readAsset(path: string): (string?, string?)
+	local ok, bytes = pcall(tern.fs.read, path, MAX_ASSET)
 	if not ok or type(bytes) ~= "string" then
-		return nil
+		return nil, nil
 	end
 	local ext = string.lower(string.match(path, "%.([%w]+)$") or "")
-	return { bytes, MIME[ext] or "application/octet-stream" }
+	return bytes, MIME[ext] or "application/octet-stream"
 end
 
 icons.load(readFile)
 
+type RenderCache = {
+	key: string,
+	sheet: any,
+	text: string,
+	scope: string,
+	rev: string,
+	node: any?,
+	nodes: { [number]: any }?,
+}
+
 type State = session.State & {
-	timer: any?,
 	pane: number?,
+	cx: any?,
 	blobs: { [string]: string }?,
+	assets: { [string]: any }?, -- asset path -> false or { blob, w, h }
+	renderCache: RenderCache?,
+	written: { [string]: string }?, -- sheet file -> revision already on disk
 }
 
 local function abs(cx: any, path: string): string
@@ -67,9 +87,105 @@ local function livePanes(): { [number]: boolean }?
 	return live
 end
 
--- Builds the page's stylesheet and hands it to the window half through the plugin's data
--- directory: the window only reads a file, so its timer stays far inside its budget.
-local function publish(state: State)
+-- Loads and caches image assets per design generation; a reload clears the cache so an
+-- asset update is picked up while scrolling, zooming and theming stay free of disk reads.
+local function apiFor(state: State, cx: any): appview.Api
+	local function blob(bytes: string, mime: string): string
+		local cache = state.blobs
+		if not cache then
+			cache = {}
+			state.blobs = cache
+		end
+		local hash = tern.sha256(bytes)
+		local id = cache[hash]
+		if id == nil then
+			id = cx:blob(bytes, mime)
+			cache[hash] = id
+		end
+		return id
+	end
+	local function asset(path: string): any
+		local cache = state.assets
+		if not cache then
+			cache = {}
+			state.assets = cache
+		end
+		local hit = cache[path]
+		if hit ~= nil then
+			return if hit == false then nil else hit
+		end
+		local bytes, mime = readAsset(path)
+		if not bytes or not mime then
+			cache[path] = false
+			return nil
+		end
+		local id = blob(bytes, mime)
+		local w, h = tern_out.imageSize(bytes)
+		local result: any = { blob = id, w = w, h = h }
+		cache[path] = result
+		return result
+	end
+	return {
+		ui = tern.ui,
+		icon = function(name: string?): string?
+			return icons.inner(name)
+		end,
+		svg = function(name: string?): string?
+			return icons.svg(name)
+		end,
+		blob = blob,
+		asset = asset,
+	}
+end
+
+local function invalidateCaches(state: State)
+	state.blobs = nil
+	state.assets = nil
+	state.renderCache = nil
+end
+
+-- Builds the page (or overview) VNode nodes, its sheet and text once; publish and view share
+-- the same render so an action does not traverse and class-encode the page twice.
+local function ensureRender(state: State, cx: any): RenderCache?
+	if state.path == "" or not state.loaded.ok then
+		return nil
+	end
+	local key = state.loaded.hash .. (if state.grid then ":grid" else ":p" .. tostring(state.view.page))
+	local cached = state.renderCache
+	if cached and cached.key == key then
+		return cached
+	end
+	local api = apiFor(state, cx)
+	if state.grid then
+		local sheet, nodes = appview.gridPages(state.loaded, api, state.base)
+		local text = appview.gridText(state.loaded, sheet)
+		if not text or text == "" then
+			state.renderCache = nil
+			return nil
+		end
+		cached = {
+			key = key, sheet = sheet, nodes = nodes, text = text,
+			scope = appview.gridScope(state.loaded), rev = tern.sha256(text),
+		}
+	else
+		local sheet, node = appview.sheetFor(state.loaded, state.view.page, api, state.base)
+		local text = if sheet then appview.pageText(state.loaded, state.view.page, sheet) else nil
+		if not sheet or not node or not text or text == "" then
+			state.renderCache = nil
+			return nil
+		end
+		cached = {
+			key = key, sheet = sheet, node = node, text = text,
+			scope = appview.scopeOf(state.loaded, state.view.page), rev = tern.sha256(text),
+		}
+	end
+	state.renderCache = cached
+	return cached
+end
+
+-- Hands the current sheet to the window half through the plugin's data directory and kv;
+-- an unchanged sheet file is not written again.
+local function publish(state: State, cx: any)
 	local key = tostring(state.pane or "")
 	if key == "" or state.path == "" then
 		return
@@ -94,54 +210,125 @@ local function publish(state: State)
 		end
 	end
 	local entry: { [string]: any } = { path = state.path, page = state.view.page, dark = state.view.dark }
-	local text: string? = nil
-	local scope = ""
-	if state.grid then
-		text = appview.gridSheetText(state.loaded)
-		scope = appview.gridScope(state.loaded)
-	else
-		text = appview.pageSheet(state.loaded, state.view.page)
-		scope = appview.scopeOf(state.loaded, state.view.page)
-	end
-	if text and text ~= "" then
-		local file = SHEETS .. "/" .. scope .. ".css"
-		pcall(tern.fs.mkdir, tern.plugin.data .. "/" .. SHEETS)
-		local wrote, err = pcall(tern.fs.write, tern.plugin.data .. "/" .. file, text)
-		if wrote then
+	local cached = ensureRender(state, cx)
+	if cached then
+		local file = SHEETS .. "/" .. cached.scope .. ".css"
+		local full = tern.plugin.data .. "/" .. file
+		local written = state.written
+		if not written then
+			written = {}
+			state.written = written
+		end
+		if written[file] ~= cached.rev or not tern.fs.exists(full) then
+			pcall(tern.fs.mkdir, tern.plugin.data .. "/" .. SHEETS)
+			local wrote, err = pcall(tern.fs.write, full, cached.text)
+			if wrote then
+				written[file] = cached.rev
+			else
+				tern.log.warn("axiom: cannot write the stylesheet: " .. tostring(err))
+			end
+		end
+		if written[file] == cached.rev then
 			entry.sheet = file
-			entry.rev = tern.sha256(text)
-		else
-			tern.log.warn("axiom: cannot write the stylesheet: " .. tostring(err))
+			entry.rev = cached.rev
 		end
 	end
 	open[key] = entry
 	tern.kv.set("ax.open", open)
 end
 
-local function startWatch(state: State, cx: any)
-	local function tick()
-		if state.timer == nil then
-			return
-		end
-		-- A block has no close event: stop once `state.pane` leaves the host's pane list.
-		-- `tern.pane.list` reports panes as `pane.pane` (an unknown list keeps the watch alive).
-		local live = livePanes()
-		if live and (state.pane == nil or not live[state.pane]) then
-			state.timer = nil
-			return
-		end
-		local ok, err = pcall(function()
-			if state.path ~= "" and session.reload(state, readFile) then
-				publish(state)
-				cx:render()
-			end
+-- One poll timer per design path on this host; every open preview of the same file shares
+-- the read, hash and parse result instead of polling the same bytes per block.
+type WatchEntry = {
+	path: string,
+	hash: string,
+	loaded: load.Loaded,
+	states: { [number]: State },
+	timer: any?,
+}
+
+local watches: { [string]: WatchEntry } = {}
+
+local function stopWatch(entry: WatchEntry)
+	if entry.timer then
+		pcall(function()
+			entry.timer.cancel()
 		end)
-		if not ok then
-			tern.log.warn("axiom: design watch failed: " .. tostring(err))
-		end
-		state.timer = tern.timer(WATCH_MS, tick)
+		entry.timer = nil
 	end
-	state.timer = tern.timer(WATCH_MS, tick)
+	if watches[entry.path] == entry then
+		watches[entry.path] = nil
+	end
+end
+
+local function watchTick(entry: WatchEntry)
+	if watches[entry.path] ~= entry then
+		return
+	end
+	local live = livePanes()
+	if live then
+		for pane in entry.states do
+			if not live[pane] then
+				entry.states[pane] = nil
+			end
+		end
+	end
+	local any = false
+	for _ in entry.states do
+		any = true
+		break
+	end
+	if not any then
+		stopWatch(entry)
+		return
+	end
+	local ok, err = pcall(function()
+		local text = readFile(entry.path)
+		if text == nil then
+			return
+		end
+		local hash = load.hash(text)
+		if hash == entry.hash then
+			return
+		end
+		local loaded = load.text(text, entry.path, hash)
+		entry.hash = hash
+		entry.loaded = loaded
+		for _, state in entry.states do
+			state.loaded = loaded
+			state.view.page = math.min(state.view.page, math.max(1, #loaded.pages))
+			invalidateCaches(state)
+			publish(state, state.cx)
+			state.cx:render()
+		end
+	end)
+	if not ok then
+		tern.log.warn("axiom: design watch failed: " .. tostring(err))
+	end
+	if watches[entry.path] == entry then
+		entry.timer = tern.timer(WATCH_MS, function()
+			watchTick(entry)
+		end)
+	end
+end
+
+local function startWatch(state: State, _cx: any)
+	if state.path == "" then
+		return
+	end
+	local entry = watches[state.path]
+	if not entry then
+		entry = { path = state.path, hash = state.loaded.hash, loaded = state.loaded, states = {}, timer = nil }
+		watches[state.path] = entry
+		entry.timer = tern.timer(WATCH_MS, function()
+			watchTick(entry)
+		end)
+	elseif entry.loaded ~= nil and entry.loaded.hash == state.loaded.hash then
+		state.loaded = entry.loaded
+	end
+	if state.pane then
+		entry.states[state.pane] = state
+	end
 end
 
 -- Writes the current page as a self-contained HTML file beside the design, assets inlined.
@@ -152,12 +339,10 @@ local function exportHtml(state: State): (string?, string?)
 	end
 	local function assetUrl(rel: string): string?
 		local path = if string.sub(rel, 1, 1) == "/" then rel else state.base .. "/" .. rel
-		local bytes = readFile(path)
-		if not bytes then
+		local bytes, mime = readAsset(path)
+		if not bytes or not mime then
 			return nil
 		end
-		local ext = string.lower(string.match(path, "%.([%w]+)$") or "")
-		local mime = MIME[ext] or "application/octet-stream"
 		local ok, b64 = pcall(function(): string
 			return tern.base64.encode(bytes)
 		end)
@@ -171,6 +356,9 @@ local function exportHtml(state: State): (string?, string?)
 		icon = function(name: string?): string?
 			return icons.inner(name)
 		end,
+		svg = function(name: string?): string?
+			return icons.svg(name)
+		end,
 		theme = if state.view.dark then "dark" else "light",
 		diag = {},
 		path = "/pages/" .. tostring(state.view.page),
@@ -183,38 +371,12 @@ local function exportHtml(state: State): (string?, string?)
 		zoom = 1,
 		assetUrl = assetUrl,
 	})
-	local outPath = string.gsub(state.path, "%.ax$", "") .. "." .. tostring(page.id) .. ".html"
+	local outPath = string.gsub(state.path, "%.[aA][xX]$", "") .. "." .. tostring(page.id) .. ".html"
 	local ok, err = pcall(tern.fs.write, outPath, html)
 	if not ok then
 		return nil, "cannot write " .. outPath .. ": " .. tostring(err)
 	end
 	return outPath, nil
-end
-
-local function apiFor(state: State, cx: any): appview.Api
-	return {
-		ui = tern.ui,
-		icon = function(name: string?): string?
-			return icons.inner(name)
-		end,
-		blob = function(bytes: string, mime: string): string
-			local cache: { [string]: string }
-			if state.blobs then
-				cache = state.blobs
-			else
-				cache = {}
-				state.blobs = cache
-			end
-			local hash = tern.sha256(bytes)
-			local id = cache[hash]
-			if id == nil then
-				id = cx:blob(bytes, mime)
-				cache[hash] = id
-			end
-			return id
-		end,
-		asset = readAsset,
-	}
 end
 
 tern.block.define("preview", {
@@ -228,14 +390,16 @@ tern.block.define("preview", {
 		end
 		local state: State = session.new(path, readFile, if type(saved) == "table" then saved else nil, cx.cols) :: any
 		state.pane = cx.pane
-		publish(state)
+		state.cx = cx
+		publish(state, cx)
 		startWatch(state, cx)
 		return state
 	end,
 
 	view = function(state: State, cx: any)
 		state.cols = cx.cols
-		return appview.build(state, apiFor(state, cx))
+		local cached = ensureRender(state, cx)
+		return appview.build(state, apiFor(state, cx), cached)
 	end,
 
 	title = function(state: State): string?
@@ -261,16 +425,16 @@ tern.block.define("preview", {
 		if act == "ax-page" then
 			session.pageStep(state, value)
 			state.grid = false
-			publish(state)
+			publish(state, cx)
 		elseif act == "ax-grid" then
 			session.toggleGrid(state)
-			publish(state)
+			publish(state, cx)
 		elseif act == "ax-openpage" then
 			local page = tonumber(value)
 			if page then
 				session.setPage(state, page)
 				state.grid = false
-				publish(state)
+				publish(state, cx)
 			end
 		elseif act == "ax-zoom" then
 			if value == "in" or value == "out" then
@@ -298,12 +462,13 @@ tern.block.define("preview", {
 				if pick then
 					session.select(state, pick)
 					state.grid = false
-					publish(state)
+					publish(state, cx)
 				end
 			end
 		elseif act == "ax-reload" then
+			invalidateCaches(state)
 			if session.reload(state, readFile) then
-				publish(state)
+				publish(state, cx)
 			end
 		elseif act == "ax-export" then
 			local out, err = exportHtml(state)
@@ -316,7 +481,7 @@ tern.block.define("preview", {
 		end
 	end,
 
-	key = function(state: State, key: any, _cx: any)
+	key = function(state: State, key: any, cx: any)
 		local name = key.name
 		if state.overlay == "picker" then
 			if name == "escape" then
@@ -333,7 +498,7 @@ tern.block.define("preview", {
 				local pick = picks[state.cursor]
 				if pick then
 					session.select(state, pick)
-					publish(state)
+					publish(state, cx)
 				end
 				return true
 			elseif name == "backspace" then
@@ -363,16 +528,16 @@ tern.block.define("preview", {
 		elseif name == "[" then
 			session.pageStep(state, "prev")
 			state.grid = false
-			publish(state)
+			publish(state, cx)
 		elseif name == "]" then
 			session.pageStep(state, "next")
 			state.grid = false
-			publish(state)
+			publish(state, cx)
 		elseif name == "d" then
 			session.toggleDark(state)
 		elseif name == "o" then
 			session.toggleGrid(state)
-			publish(state)
+			publish(state, cx)
 		elseif name == "p" then
 			session.toggleOverlay(state, "picker")
 		elseif name == "g" then
@@ -380,8 +545,9 @@ tern.block.define("preview", {
 		elseif name == "?" then
 			session.toggleOverlay(state, "help")
 		elseif name == "r" then
+			invalidateCaches(state)
 			if session.reload(state, readFile) then
-				publish(state)
+				publish(state, cx)
 			end
 		else
 			return false

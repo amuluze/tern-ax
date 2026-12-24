@@ -299,10 +299,16 @@ end
 local function tokenBlock(tokens: { [string]: any }?): (string, string)
 	local light: { string } = {}
 	local dark: { string } = {}
-	for name, tok in (tokens or {}) do
+	local names: { string } = {}
+	for name in (tokens or {}) do
+		names[#names + 1] = tostring(name)
+	end
+	table.sort(names)
+	for _, sname in names do
+		local tok = (tokens or {})[sname]
 		local v = if type(tok) == "table" then tok["$value"] else tok
 		local kind = if type(tok) == "table" then tostring(tok["$type"] or "") else ""
-		local prop = "--t-" .. ident(tostring(name))
+		local prop = "--t-" .. ident(sname)
 		if type(v) == "table" and v.light ~= nil and v.dark ~= nil then
 			table.insert(light, prop .. ":" .. tokenValue(v.light, kind))
 			table.insert(dark, prop .. ":" .. tokenValue(v.dark, kind))
@@ -314,7 +320,7 @@ local function tokenBlock(tokens: { [string]: any }?): (string, string)
 end
 
 -- The page's sheet text: the unit, the fit and zoom bases, the tokens and every class.
-function M.sheetText(sheet: Sheet, tokens: { [string]: any }?, spec: SheetSpec): string
+function M.sheetText(sheet: Sheet, tokens: { [string]: any }?, spec: SheetSpec & { bare: boolean? }): string
 	local light, dark = tokenBlock(tokens)
 	local root = ".ax-page." .. sheet.scope
 	local pageW = math.max(1, spec.pageW)
@@ -325,13 +331,15 @@ function M.sheetText(sheet: Sheet, tokens: { [string]: any }?, spec: SheetSpec):
 		table.insert(out, "." .. sheet.scope .. " .ax-force-dark{" .. dark .. "}")
 		table.insert(out, "." .. sheet.scope .. " .ax-force-light{" .. light .. "}")
 	end
-	-- Fit: the pane's width in design px is its column count times Tern's cell width.
-	for c = 1, M.MAX_COLS do
-		table.insert(out, root .. ".ax-s" .. tostring(c) .. "{--ax-s:calc(" .. tostring(c) .. " * var(--sf-cw, 8px))}")
-	end
-	-- Manual zoom: a fixed page width, so 100% is one design px per CSS px.
-	for i, z in M.ZOOMS do
-		table.insert(out, root .. ".ax-zm" .. tostring(i) .. "{--ax-s:" .. M.nfmt(pageW * z) .. "px}")
+	if not spec.bare then
+		-- Fit: the pane's width in design px is its column count times Tern's cell width.
+		for c = 1, M.MAX_COLS do
+			table.insert(out, root .. ".ax-s" .. tostring(c) .. "{--ax-s:calc(" .. tostring(c) .. " * var(--sf-cw, 8px))}")
+		end
+		-- Manual zoom: a fixed page width, so 100% is one design px per CSS px.
+		for i, z in M.ZOOMS do
+			table.insert(out, root .. ".ax-zm" .. tostring(i) .. "{--ax-s:" .. M.nfmt(pageW * z) .. "px}")
+		end
 	end
 	for _, rule in sheet.rules do
 		table.insert(out, rule)

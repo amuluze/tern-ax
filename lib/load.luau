@@ -42,6 +42,30 @@ function M.hash(text: string): string
 	return json.hash(text)
 end
 
+-- Pages expand on first access: only the page a preview shows (or every page for the
+-- overview) pays for symbol expansion, instead of re-expanding the whole document on reload.
+local function pageTable(doc: any, diag: { Diag }): { expand.PageSpec }
+	local count = if type(doc.pages) == "table" then #doc.pages else 0
+	local cache: { [number]: expand.PageSpec } = {}
+	local pages = setmetatable({}, {
+		__len = function(): number
+			return count
+		end,
+		__index = function(_: any, i: any): any
+			if type(i) ~= "number" or i < 1 or i > count then
+				return nil
+			end
+			local p = cache[i]
+			if p == nil then
+				p = expand.page(doc, i, diag)
+				cache[i] = p
+			end
+			return p
+		end,
+	}) :: any
+	return pages
+end
+
 function M.fromDoc(doc: any, path: string, hash: string): Loaded
 	local out: Loaded = { path = path, ok = false, doc = nil, pages = {}, diag = {}, version = nil, hash = hash }
 	local rep = validate.validate(doc)
@@ -60,16 +84,14 @@ function M.fromDoc(doc: any, path: string, hash: string): Loaded
 		out.error = "no pages in the document"
 		return out
 	end
-	for i = 1, #doc.pages do
-		table.insert(out.pages, expand.page(doc, i, out.diag))
-	end
+	out.pages = pageTable(doc, out.diag) :: any
 	out.ok = true
 	out.doc = doc
 	return out
 end
 
-function M.text(text: string, path: string): Loaded
-	local hash = M.hash(text)
+function M.text(text: string, path: string, knownHash: string?): Loaded
+	local hash = knownHash or M.hash(text)
 	local ok, doc = pcall(json.decode, text)
 	if not ok then
 		return {

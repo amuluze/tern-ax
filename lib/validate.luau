@@ -31,14 +31,14 @@ local function isTokenRef(v: any): boolean
 	return type(v) == "string" and string.sub(v, 1, 1) == "$" and #v > 1
 end
 
-local function report(tokens: { [string]: any }?, v: any, path: string, out: { Diag })
+local function report(tokens: { [string]: any }?, v: any, path: string, out: { Diag }, root: boolean?)
 	if type(v) == "table" then
 		if isTokenRef(v.asset) then
 			return
 		end
-		for _, child in v do
-			if type(child) == "table" then
-				report(tokens, child, path, out)
+		for k, child in v do
+			if not (root and k == "children") then
+				report(tokens, child, path, out, false)
 			end
 		end
 		return
@@ -77,7 +77,7 @@ local function validateNode(node: any, path: string, doc: any, rep: Report)
 			table.insert(rep.warnings, { level = "warning", path = path, message = kind .. " has unknown keys: " .. table.concat(names, ", ") })
 		end
 	end
-	report(doc.tokens, node, path, rep.warnings)
+	report(doc.tokens, node, path, rep.warnings, true)
 	if kind == "component" then
 		local name = node.name
 		local known = (type(doc.symbols) == "table" and doc.symbols[name] ~= nil)

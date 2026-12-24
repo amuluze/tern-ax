@@ -199,9 +199,9 @@ printf 'plugins run plugin.ax.tests\n' > /tmp/ax-live/tests.txt
 tern plugin test . /tmp/ax-live/tests.txt
 ```
 
-在插件提交 `1269f11883`（随 `v0.3.5` 发布）、Tern `1.0.3 (8055aad)` 上实测：模块测试
-149 passed，0 failed；实时重载场景在亮、暗主题下均通过；把已打开的设计稿换成
-`broken.ax` 后显示 `invalid JSON`，恢复合法设计后自动重新渲染页面。
+在 `v0.3.6`、Tern `1.0.3 (8055aad)` 上实测：模块测试 158 passed，0 failed；实时重载
+场景在亮、暗主题下均通过；把已打开的设计稿换成 `broken.ax` 后显示 `invalid JSON`，
+恢复合法设计后自动重新渲染页面。
 
 ## 许可
 

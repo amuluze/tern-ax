@@ -29,7 +29,11 @@ end
 
 function M.page(root: VNode, opts: Opts): string
 	local sheet = css.newSheet(opts.scope)
-	local function conv(v: VNode): string
+	local out: { string } = {}
+	local function put(s: string)
+		out[#out + 1] = s
+	end
+	local function conv(v: VNode)
 		if v.kind == "image" then
 			local style = escAttr(v.css)
 			local img = v.image
@@ -37,7 +41,7 @@ function M.page(root: VNode, opts: Opts): string
 				local w = img.w or 16
 				local h = img.h or w
 				local svg = (string.gsub(img.svg, "^<svg ", '<svg width="' .. w .. '" height="' .. h .. '" ', 1))
-				return '<span style="display:inline-flex;' .. style .. '">' .. svg .. "</span>"
+				put('<span style="display:inline-flex;' .. style .. '">' .. svg .. "</span>")
 			elseif img and img.asset and opts.assetUrl then
 				local url = opts.assetUrl(img.asset)
 				if url then
@@ -49,10 +53,10 @@ function M.page(root: VNode, opts: Opts): string
 						wh = wh .. "height:" .. img.h .. "px;"
 					end
 					local fit = escAttr(img.fit or "fill")
-					return '<img src="' .. escAttr(url) .. '" style="' .. style .. ";" .. wh .. "object-fit:" .. fit .. '">'
+					put('<img src="' .. escAttr(url) .. '" style="' .. style .. ";" .. wh .. "object-fit:" .. fit .. '">')
 				end
 			end
-			return ""
+			return
 		end
 		local classes: { string } = {}
 		if v ~= root then
@@ -66,11 +70,14 @@ function M.page(root: VNode, opts: Opts): string
 			table.insert(classes, css.sheetClass(sheet, v.css))
 		end
 		local classAttr = if #classes > 0 then ' class="' .. table.concat(classes, " ") .. '"' else ""
-		local body = if v.text then esc(v.text) else ""
-		for _, child in v.children do
-			body = body .. conv(child)
+		put("<div" .. classAttr .. ">")
+		if v.text then
+			put(esc(v.text))
 		end
-		return "<div" .. classAttr .. ">" .. body .. "</div>"
+		for _, child in v.children do
+			conv(child)
+		end
+		put("</div>")
 	end
 
 	local classes: { string } = { "ax-page", sheet.scope }
@@ -79,13 +86,12 @@ function M.page(root: VNode, opts: Opts): string
 	end
 	-- The exported page has no pane: its unit is one design px, scaled by `zoom` through
 	-- the page width (so `zoom` is a plain size choice, not a fit).
-	local inner = ""
 	for _, child in root.children do
-		inner = inner .. conv(child)
+		conv(child)
 	end
 	local bg = opts.background or "transparent"
 	return "<!doctype html><html><head><meta charset=\"utf-8\"><style>"
-		.. css.sheetText(sheet, opts.tokens, { pageW = opts.pageW })
+		.. css.sheetText(sheet, opts.tokens, { pageW = opts.pageW, bare = true })
 		.. "*,*::before,*::after{box-sizing:border-box}html,body{margin:0;padding:0;background:" .. bg .. "}</style></head><body><div class=\""
 		.. table.concat(classes, " ")
 		.. "\" style=\"--ax-s:"
@@ -93,7 +99,7 @@ function M.page(root: VNode, opts: Opts): string
 		.. "px;"
 		.. escAttr(root.css)
 		.. "\">"
-		.. inner
+		.. table.concat(out)
 		.. "</div></body></html>"
 end
 

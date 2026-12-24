@@ -4,6 +4,13 @@
 
 local M = {}
 
+local nativeDecode: ((string) -> any)? = nil
+
+-- Hosts with Tern's native decoder install it here; tests keep the pure Lua parser.
+function M.setDecode(fn: ((string) -> any)?)
+	nativeDecode = fn
+end
+
 local function escape(s: string): string
 	return (string.gsub(s, '[%c"\\]', function(c: string): string
 		if c == '"' then
@@ -210,6 +217,13 @@ local function decodeAt(s: string, i: number): (any, number)
 end
 
 function M.decode(s: string): any
+	if nativeDecode then
+		local ok, v = pcall(nativeDecode, s)
+		if ok then
+			return v
+		end
+		-- Fall back to the pure decoder for a stable error message.
+	end
 	local v, i = decodeAt(s, 1)
 	local rest = string.sub(s, i)
 	if string.find(rest, "[^%s]") then

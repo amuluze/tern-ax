@@ -9,7 +9,14 @@ local uit = require("./uit")
 type VNode = render.VNode
 
 export type BlobFn = (bytes: string, mime: string) -> string
-export type AssetFn = (path: string) -> { string }? -- bytes, mime
+export type AssetFn = (path: string) -> AssetResult?
+export type AssetResult = {
+	bytes: string?,
+	mime: string?,
+	blob: string?,
+	w: number?,
+	h: number?,
+}
 
 local M = {}
 
@@ -54,10 +61,22 @@ local function conv(v: VNode, sheet: css.Sheet, ui: uit.UI, blob: BlobFn, asset:
 				local abs = M.joinPath(base, img.asset)
 				local got = asset(abs)
 				if got then
-					props.blob = blob(got[1], got[2])
+					local blobId = got.blob
+					if not blobId and got.bytes then
+						blobId = blob(got.bytes, got.mime or "application/octet-stream")
+					end
+					if blobId then
+						props.blob = blobId
+					end
 					if not img.w or not img.h then
-						local w, h = M.imageSize(got[1])
-						img.w, img.h = img.w or w, img.h or h
+						local w, h = got.w, got.h
+						if w == nil or h == nil then
+							if got.bytes then
+								w, h = M.imageSize(got.bytes)
+							end
+						end
+						img.w = img.w or w
+						img.h = img.h or h
 					end
 				end
 			end

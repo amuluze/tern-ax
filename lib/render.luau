@@ -29,6 +29,8 @@ export type Ctx = {
 	theme: string, -- "dark" | "light": the page's mode, for paints that cannot re-theme
 	diag: { Diag },
 	path: string, -- diagnostic path of the page
+	sheetOnly: boolean?, -- only declare CSS classes; skip icon geometry and bodies
+	svg: ((string?) -> string?)?, -- cached full SVG markup for an icon name
 }
 
 local M = {}
@@ -275,18 +277,26 @@ build = function(node: any, parentDir: string, theme: string, ctx: Ctx, path: st
 
 	if kind == "icon" then
 		local name = if type(node.name) == "table" then textOf(node.name) else tostring(node.name)
-		local inner = if ctx.icon then ctx.icon(name) else (ctx.icons and ctx.icons[name])
-		if not inner then
-			warn(ctx, path2, "unknown icon " .. name)
-			inner = UNKNOWN_ICON
+		local svg = ""
+		if not ctx.sheetOnly then
+			local cached = if ctx.svg then ctx.svg(name) else nil
+			if cached then
+				svg = cached
+			else
+				local inner = if ctx.icon then ctx.icon(name) else (ctx.icons and ctx.icons[name])
+				if not inner then
+					warn(ctx, path2, "unknown icon " .. name)
+					inner = UNKNOWN_ICON
+				end
+				svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' .. tostring(inner) .. "</svg>"
+			end
 		end
 		local sizePx = tonumber(node.size) or 16
-		local svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' .. tostring(inner) .. "</svg>"
 		local c = css.firstColor(node.fill) or "currentColor"
 		table.insert(parts, "color:" .. c)
 		table.insert(parts, "flex-shrink:0")
 		table.insert(parts, "width:" .. css.scaled(sizePx) .. ";height:" .. css.scaled(sizePx))
-		local v = image(id, { svg = svg, w = sizePx, h = sizePx }, parts, "icon " .. name)
+		local v = image(id, { svg = svg, w = sizePx, h = sizePx }, parts, if ctx.sheetOnly then nil else ("icon " .. name))
 		v.theme = node.theme
 		return v
 	end

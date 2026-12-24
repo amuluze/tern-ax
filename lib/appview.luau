@@ -9,11 +9,12 @@ local session = require("./session")
 local tern_out = require("./tern_out")
 local uit = require("./uit")
 
-export type AssetFn = (path: string) -> { string }?
+export type AssetFn = tern_out.AssetFn
 
 export type Api = {
 	ui: uit.UI,
 	icon: (name: string?) -> string?,
+	svg: ((string?) -> string?)?,
 	blob: (bytes: string, mime: string) -> string,
 	asset: AssetFn?,
 }
@@ -35,7 +36,7 @@ function M.scopeOf(loaded: session.Loaded, pageIndex: number): string
 	return "ax-" .. loaded.hash .. "-p" .. tostring(pageIndex)
 end
 
-local function renderPage(loaded: session.Loaded, pageIndex: number, icon: (string?) -> string?): any?
+local function renderPage(loaded: session.Loaded, pageIndex: number, icon: (string?) -> string?, svg: ((string?) -> string?)?, sheetOnly: boolean?): any?
 	local page = loaded.pages[pageIndex]
 	if not page then
 		return nil
@@ -43,9 +44,11 @@ local function renderPage(loaded: session.Loaded, pageIndex: number, icon: (stri
 	local ctx: render.Ctx = {
 		tokens = loaded.doc and loaded.doc.tokens,
 		icon = icon,
+		svg = svg,
 		theme = "light",
 		diag = {},
 		path = "/pages/" .. tostring(pageIndex),
+		sheetOnly = sheetOnly,
 	}
 	return render.page(page, ctx)
 end
@@ -59,7 +62,7 @@ local function rawBlob(bytes: string, _: string): string
 end
 
 local function buildPage(loaded: session.Loaded, pageIndex: number, api: Api, base: string?, sheet: css.Sheet): any?
-	local root = renderPage(loaded, pageIndex, api.icon)
+	local root = renderPage(loaded, pageIndex, api.icon, api.svg)
 	if not root then
 		return nil
 	end
@@ -77,7 +80,7 @@ end
 
 -- The design's sheet alone: same class ids, no nodes and no blobs (the window half calls it).
 function M.sheetOnly(loaded: session.Loaded, pageIndex: number): css.Sheet?
-	local root = renderPage(loaded, pageIndex, noIcon)
+	local root = renderPage(loaded, pageIndex, noIcon, nil, true)
 	if not root then
 		return nil
 	end
@@ -86,14 +89,22 @@ function M.sheetOnly(loaded: session.Loaded, pageIndex: number): css.Sheet?
 	return sheet
 end
 
--- The page's whole stylesheet text, as the host writes it for the window half to install.
-function M.pageSheet(loaded: session.Loaded, pageIndex: number): string?
+-- The stylesheet text for an already-built page sheet.
+function M.pageText(loaded: session.Loaded, pageIndex: number, sheet: css.Sheet): string?
 	local page = loaded.pages[pageIndex]
-	local sheet = M.sheetOnly(loaded, pageIndex)
-	if not page or not sheet then
+	if not page then
 		return nil
 	end
 	return css.sheetText(sheet, loaded.doc and loaded.doc.tokens, { pageW = page.width })
+end
+
+-- The page's whole stylesheet text, as the host writes it for the window half to install.
+function M.pageSheet(loaded: session.Loaded, pageIndex: number): string?
+	local sheet = M.sheetOnly(loaded, pageIndex)
+	if not sheet then
+		return nil
+	end
+	return M.pageText(loaded, pageIndex, sheet)
 end
 
 -- Renders every page into one design-wide sheet (`gridScope`), so pages share class ids and
@@ -110,30 +121,45 @@ function M.gridPages(loaded: session.Loaded, api: Api, base: string?): (css.Shee
 	return sheet, nodes
 end
 
+-- The overview's stylesheet text for an already-built design-wide sheet.
+function M.gridText(loaded: session.Loaded, sheet: css.Sheet): string?
+	if #loaded.pages == 0 then
+		return nil
+	end
+	local widths: { number } = {}
+	for i = 1, #loaded.pages do
+		widths[i] = math.max(1, tonumber(loaded.pages[i].width) or 1)
+	end
+	return css.gridSheetText(sheet, loaded.doc and loaded.doc.tokens, widths)
+end
+
 -- The overview's whole stylesheet text, built in page order like the view so class ids match.
 function M.gridSheetText(loaded: session.Loaded): string?
 	if #loaded.pages == 0 then
 		return nil
 	end
 	local sheet = css.newSheet(M.gridScope(loaded))
-	local widths: { number } = {}
 	for i = 1, #loaded.pages do
-		local root = renderPage(loaded, i, noIcon)
+		local root = renderPage(loaded, i, noIcon, nil, true)
 		if root then
 			tern_out.tree(root, sheet, uit.stub(), rawBlob, nil, "")
 		end
-		widths[i] = math.max(1, tonumber(loaded.pages[i].width) or 1)
 	end
-	return css.gridSheetText(sheet, loaded.doc and loaded.doc.tokens, widths)
+	return M.gridText(loaded, sheet)
 end
 
 function M.gridScope(loaded: session.Loaded): string
 	return "ax-" .. loaded.hash .. "-grid"
 end
 
-local function pageView(state: session.State, api: Api): any
+local function pageView(state: session.State, api: Api, cached: any?): any
 	local page = session.page(state)
-	local sheet, node = M.sheetFor(state.loaded, state.view.page, api, state.base)
+	local sheet, node
+	if cached and cached.sheet and cached.node then
+		sheet, node = cached.sheet, cached.node
+	else
+		sheet, node = M.sheetFor(state.loaded, state.view.page, api, state.base)
+	end
 	if not page or not sheet or not node then
 		return nil
 	end
@@ -155,14 +181,21 @@ end
 -- Every page in one scrollable contact sheet. All pages draw from one shared sheet scope,
 -- so class ids and declaration rules are deduplicated across pages; each page's root
 -- carries the scope, its own unit class and the fit width in Tern cells.
-local function gridView(state: session.State, api: Api): any
+local function gridView(state: session.State, api: Api, cached: any?): any
 	local ui = api.ui
 	local loaded = state.loaded
 	local _, widthCols = session.gridLayout(state.cols)
 	local scope = M.gridScope(loaded)
-	local _, roots = M.gridPages(loaded, api, state.base)
+	local roots: { [number]: any }
+	if cached and cached.nodes then
+		roots = cached.nodes
+	else
+		local _, built = M.gridPages(loaded, api, state.base)
+		roots = built
+	end
 	local cells: { any } = {}
-	for i, page in loaded.pages do
+	for i = 1, #loaded.pages do
+		local page = loaded.pages[i]
 		local root = roots[i]
 		if root then
 			local classes: { string } = { "ax-page", scope, scope .. "-u" .. tostring(i), "ax-s" .. tostring(widthCols) }
@@ -353,10 +386,10 @@ local function dockBar(state: session.State, api: Api): any
 end
 
 -- The whole block view for `state`; the dock bottom line names the design and its state.
-function M.build(state: session.State, api: Api): View
+function M.build(state: session.State, api: Api, cached: any?): View
 	local ui = api.ui
 	local ok = state.loaded.ok
-	local main = if ok and state.grid then gridView(state, api) elseif ok then pageView(state, api) else nil
+	local main = if ok and state.grid then gridView(state, api, cached) elseif ok then pageView(state, api, cached) else nil
 	if not main then
 		main = emptyMain(ui, state)
 	else

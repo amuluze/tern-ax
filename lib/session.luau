@@ -127,10 +127,11 @@ function M.reload(state: State, readFile: load.ReadFile): boolean
 	if not ok or type(text) ~= "string" then
 		return false
 	end
-	if load.hash(text) == state.loaded.hash then
+	local hash = load.hash(text)
+	if hash == state.loaded.hash then
 		return false
 	end
-	state.loaded = load.text(text, state.path)
+	state.loaded = load.text(text, state.path, hash)
 	state.view.page = math.min(state.view.page, math.max(1, #state.loaded.pages))
 	return true
 end
@@ -270,8 +271,8 @@ end
 -- Every node of every page, in document order.
 function M.allNodes(state: State): { Pick }
 	local out: { Pick } = {}
-	for i, page in state.loaded.pages do
-		walk(page.tree, i, out)
+	for i = 1, #state.loaded.pages do
+		walk(state.loaded.pages[i].tree, i, out)
 	end
 	return out
 end
