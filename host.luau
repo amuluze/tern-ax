@@ -13,7 +13,7 @@ local session = require("./lib/session")
 load.setHash(tern.sha256)
 
 local MAX_BYTES = 8 * 1024 * 1024
-local WATCH_MS = 1500
+local WATCH_MS = 1000
 
 local function readFile(path: string): string?
 	local ok, text = pcall(tern.fs.read, path, MAX_BYTES)
@@ -52,6 +52,21 @@ end
 
 local SHEETS = "sheets"
 
+-- The panes this host still runs, by id; nil when the list is unavailable.
+local function livePanes(): { [number]: boolean }?
+	local ok, panes = pcall(tern.pane.list)
+	if not ok or type(panes) ~= "table" then
+		return nil
+	end
+	local live: { [number]: boolean } = {}
+	for _, pane in panes do
+		if type(pane.pane) == "number" then
+			live[pane.pane] = true
+		end
+	end
+	return live
+end
+
 -- Builds the page's stylesheet and hands it to the window half through the plugin's data
 -- directory: the window only reads a file, so its timer stays far inside its budget.
 local function publish(state: State)
@@ -62,6 +77,21 @@ local function publish(state: State)
 	local open = tern.kv.get("ax.open")
 	if type(open) ~= "table" then
 		open = {}
+	end
+	-- Host halves are the only writers of `ax.open`; dropping entries for closed panes keeps
+	-- stale pane ids (and a restarted host's ids) from accumulating in the shared store.
+	local live = livePanes()
+	if live then
+		local stale: { string } = {}
+		for pane in open do
+			local id = tonumber(pane)
+			if id == nil or not live[id] then
+				stale[#stale + 1] = pane
+			end
+		end
+		for _, pane in stale do
+			open[pane] = nil
+		end
 	end
 	local entry: { [string]: any } = { path = state.path, page = state.view.page, dark = state.view.dark }
 	local text: string? = nil
@@ -93,22 +123,21 @@ local function startWatch(state: State, cx: any)
 		if state.timer == nil then
 			return
 		end
-		local alive = false
-		if state.pane then
-			for _, pane in tern.pane.list() do
-				if pane.id == state.pane then
-					alive = true
-					break
-				end
-			end
-		end
-		if not alive then
+		-- A block has no close event: stop once `state.pane` leaves the host's pane list.
+		-- `tern.pane.list` reports panes as `pane.pane` (an unknown list keeps the watch alive).
+		local live = livePanes()
+		if live and (state.pane == nil or not live[state.pane]) then
 			state.timer = nil
 			return
 		end
-		if state.path ~= "" and session.reload(state, readFile) then
-			publish(state)
-			cx:render()
+		local ok, err = pcall(function()
+			if state.path ~= "" and session.reload(state, readFile) then
+				publish(state)
+				cx:render()
+			end
+		end)
+		if not ok then
+			tern.log.warn("axiom: design watch failed: " .. tostring(err))
 		end
 		state.timer = tern.timer(WATCH_MS, tick)
 	end

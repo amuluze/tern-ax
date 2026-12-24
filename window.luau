@@ -2,7 +2,7 @@
 -- The window half: installs the previews' stylesheets (plugin sheets are window-global),
 -- routes .ax files into the block, and offers the palette commands.
 
-local POLL_MS = 1200
+local POLL_MS = 500
 local MAX_SHEET = 4 * 1024 * 1024
 local WATCH_MS = 1600
 local MAX_DESIGN = 8 * 1024 * 1024
@@ -12,52 +12,77 @@ local PANEL = "ax.designs"
 local PANEL_CMD = "plugin.ax.panel"
 
 local installed: string? = nil
--- Per pane: the sheet text of the last install and its revision, so an unchanged sheet is not
--- re-read on every poll.
-local sheetCache: { [string]: { rev: string, file: string, text: string } } = {}
+-- Per pane: the sheet text of the last successful read and its revision. Unchanged sheets are
+-- not re-read, and `installedKey` lets a poll with no entry changes skip the union altogether.
+local sheetCache: { [string]: { rev: string, file: string, text: string, failed: boolean? } } = {}
+local installedKey: string? = nil
 
-local function readSheet(rel: string): string
+local function readSheet(rel: string): (string, boolean)
 	local ok, text = pcall(tern.fs.read, tern.plugin.data .. "/" .. rel, MAX_SHEET)
 	if ok and type(text) == "string" then
-		return text
+		return text, true
 	end
-	return ""
+	return "", false
 end
 
 -- Installs the union of the sheets the open previews wrote; the block owns the CSS, so the
 -- window only reads files and stays far inside its timer budget. Each entry carries the sheet's
--- revision: unchanged revisions reuse the cached text instead of reading the file again.
+-- revision and its pane must still show the preview block: unchanged revisions reuse cached
+-- text, and an unchanged set of revisions skips rebuilding the union.
 local function install(cx: any)
 	local open = tern.kv.get("ax.open")
-	local parts: { string } = {}
-	local seen: { [string]: boolean } = {}
+	local want: { [string]: { file: string, rev: string } } = {}
 	if type(open) == "table" then
 		for pane, info in open do
 			local id = tonumber(pane) or pane
 			local key = tostring(id)
-			if type(info) == "table" and type(info.sheet) == "string" and cx.session:pane(id) ~= nil then
-				seen[key] = true
-				local file: string = info.sheet
-				local rev = if type(info.rev) == "string" then info.rev :: string else ""
-				local cached = sheetCache[key]
-				local text: string
-				if cached and rev ~= "" and cached.rev == rev and cached.file == file then
-					text = cached.text
-				else
-					text = readSheet(file)
-					sheetCache[key] = { rev = rev, file = file, text = text }
-				end
-				if text ~= "" then
-					parts[#parts + 1] = text
+			if type(info) == "table" and type(info.sheet) == "string" then
+				local ok, found = pcall(function()
+					return cx.session:pane(id)
+				end)
+				if ok and type(found) == "table" and found.block == "ax.preview" then
+					want[key] = {
+						file = info.sheet :: string,
+						rev = if type(info.rev) == "string" then info.rev :: string else "",
+					}
 				end
 			end
 		end
 	end
 	for key in sheetCache do
-		if not seen[key] then
+		if want[key] == nil then
 			sheetCache[key] = nil
 		end
 	end
+	local keys: { string } = {}
+	for key in want do
+		keys[#keys + 1] = key
+	end
+	table.sort(keys)
+	local sig: { string } = {}
+	local parts: { string } = {}
+	local retry = false
+	for _, key in keys do
+		local w = want[key]
+		local cache = sheetCache[key]
+		if cache == nil or cache.failed or cache.file ~= w.file or cache.rev ~= w.rev then
+			local text, ok = readSheet(w.file)
+			cache = { rev = w.rev, file = w.file, text = text, failed = not ok }
+			sheetCache[key] = cache
+			if not ok then
+				retry = true
+			end
+		end
+		sig[#sig + 1] = key .. ":" .. w.file .. ":" .. w.rev .. (if cache.failed then ":!" else "")
+		if cache.text ~= "" then
+			parts[#parts + 1] = cache.text
+		end
+	end
+	local sigText = table.concat(sig, "\n")
+	if not retry and sigText == installedKey then
+		return
+	end
+	installedKey = sigText
 	local text = table.concat(parts, "\n")
 	if text ~= installed then
 		installed = text
@@ -179,9 +204,10 @@ local function isOpen(cx: any, path: string): boolean
 		if type(info) == "table" and info.path == path then
 			local id = tonumber(pane) or pane
 			local ok, found = pcall(function()
-				return cx.session:pane(id)
+				local p = cx.session:pane(id)
+				return p ~= nil and p.block == "ax.preview"
 			end)
-			if ok and found ~= nil then
+			if ok and found then
 				return true
 			end
 		end
@@ -406,6 +432,8 @@ tern.command({
 	icon = "revert",
 	run = function(cx)
 		installed = nil
+		installedKey = nil
+		sheetCache = {}
 		install(cx)
 	end,
 })

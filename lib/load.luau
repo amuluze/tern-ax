@@ -69,14 +69,15 @@ function M.fromDoc(doc: any, path: string, hash: string): Loaded
 end
 
 function M.text(text: string, path: string): Loaded
+	local hash = M.hash(text)
 	local ok, doc = pcall(json.decode, text)
 	if not ok then
 		return {
 			path = path, ok = false, doc = nil, pages = {}, diag = {},
-			version = nil, error = "invalid JSON: " .. tostring(doc), hash = "",
+			version = nil, error = "invalid JSON: " .. tostring(doc), hash = hash,
 		}
 	end
-	return M.fromDoc(doc, path, M.hash(text))
+	return M.fromDoc(doc, path, hash)
 end
 
 function M.load(path: string, readFile: ReadFile): Loaded

@@ -59,6 +59,7 @@ function M.run(read: (path: string) -> string?, log: (line: string) -> ()): Resu
 	local broken = load.load(FIX .. "broken.ax", read)
 	ok(not broken.ok, "broken json rejected")
 	has(tostring(broken.error), "invalid JSON", "broken json message")
+	eq(broken.hash, load.hash(read(FIX .. "broken.ax") or ""), "invalid JSON still carries its content hash")
 
 	local sink = load.load(FIX .. "kitchen-sink.ax", read)
 	ok(sink.ok, "kitchen-sink loads", sink.error)
@@ -319,6 +320,20 @@ function M.run(read: (path: string) -> string?, log: (line: string) -> ()): Resu
 	eq(st.overlay, nil, "overlay closed")
 
 	ok(not session.reload(st, read), "unchanged file does not reload")
+
+	local liveText = read(FIX .. "empty-state.ax") or ""
+	local function liveRead(path: string): string?
+		return if path == "live.ax" then liveText else nil
+	end
+	local live = session.new("live.ax", liveRead, nil, 100)
+	ok(live.loaded.ok, "mutable design loads")
+	liveText = "{ broken"
+	ok(session.reload(live, liveRead), "reload sees changed bytes")
+	ok(live.loaded.error ~= nil, "reload shows the new parse error")
+	ok(not session.reload(live, liveRead), "unchanged invalid bytes do not reload again")
+	liveText = read(FIX .. "empty-state.ax") or ""
+	ok(session.reload(live, liveRead), "reload recovers when the file is fixed")
+	ok(live.loaded.ok, "recovered design loads again")
 
 	-- scan --------------------------------------------------------------------------------------
 	local tree: { [string]: { string } } = {
